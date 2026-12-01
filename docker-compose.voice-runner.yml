@@ -1,0 +1,104 @@
+# Attach the ComfyStream voice agent (live/voice-agent) to the running orchestrator,
+# with its LLM (vLLM, Qwen2.5-7B-Instruct-AWQ) on the RTX 4000 Ada.
+#
+#   LIVEPEER_ORCH_SECRET=... docker compose -f docker-compose.voice-runner.yml up -d --build
+#
+# Builds on the deployed live-runner image (COMFYSTREAM_LIVE_RUNNER_IMAGE).
+# Set VOICE_LLM_URL / VOICE_LLM_MODEL and drop voice-llm to use another LLM.
+#
+# LLM: any OpenAI-compatible /v1/chat/completions server. Tool calls need a
+# model and server that support them (vLLM: --enable-auto-tool-choice
+# --tool-call-parser hermes for Qwen2.5).
+#
+# Media: WebRTC flows browser <-> this host directly (the orchestrator proxies
+# only the /session and /realtime HTTP calls). The host must accept UDP from
+# clients; behind NAT, add a TURN server to VOICE_ICE_SERVERS.
+#
+# GPU: faster-whisper large-v3-turbo needs ~2 GB on the RTX 3090 Ti next to
+# flux-klein. Kokoro TTS runs on CPU through onnxruntime. vLLM takes ~45% of
+# the RTX 4000 Ada (~9 GB) and leaves the rest, plus NVENC/NVDEC, to
+# go-livepeer transcoding.
+
+services:
+  voice-llm:
+    image: vllm/vllm-openai:v0.11.0
+    container_name: voice-llm
+    restart: unless-stopped
+    network_mode: host
+    ipc: host
+    environment:
+      - HF_HUB_CACHE=/root/.cache/huggingface/hub
+      - HF_HUB_ENABLE_HF_TRANSFER=0
+    volumes:
+      - ${COMFYSTREAM_MODELS_DIR:-/livepeer/ai/data/models}/voice-llm-hf:/root/.cache/huggingface/hub
+    command:
+      - --model=${VOICE_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
+      - --host=127.0.0.1
+      - --port=8000
+      - --gpu-memory-utilization=0.45
+      - --max-model-len=8192
+      - --enable-auto-tool-choice
+      - --tool-call-parser=hermes
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 40
+      start_period: 120s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+              driver: nvidia
+              device_ids:
+                - "GPU-e2a79bd9-f38b-af53-eb4b-9a7420ed3f1d"
+
+  comfystream-voice-runner:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.voice-runner
+      args:
+        BASE_IMAGE: ${COMFYSTREAM_LIVE_RUNNER_IMAGE:-comfystream-live:d90eae9}
+    image: comfystream-voice-runner:latest
+    container_name: voice-runner-comfystream
+    restart: unless-stopped
+    network_mode: host
+    pull_policy: never
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=${COMFYSTREAM_GPU_UUIDS:-GPU-745244ef-3615-57bd-458f-299fe2289f5a}
+      - CUDA_VISIBLE_DEVICES=${COMFYSTREAM_GPU_UUID:-GPU-745244ef-3615-57bd-458f-299fe2289f5a}
+      - PYTHONUNBUFFERED=1
+      - HF_HUB_CACHE=/workspace/models/hf
+      - VOICE_LLM_URL=${VOICE_LLM_URL:-http://127.0.0.1:8000/v1}
+      - VOICE_LLM_MODEL=${VOICE_LLM_MODEL:-Qwen/Qwen2.5-7B-Instruct-AWQ}
+      - VOICE_LLM_API_KEY=${VOICE_LLM_API_KEY:-}
+      - VOICE_STT_MODEL=${VOICE_STT_MODEL:-large-v3-turbo}
+      - VOICE_DEFAULT_VOICE=${VOICE_DEFAULT_VOICE:-alloy}
+      - VOICE_TTS_DEVICE=${VOICE_TTS_DEVICE:-cpu}
+      - VOICE_ICE_SERVERS=${VOICE_ICE_SERVERS:-stun:stun.l.google.com:19302}
+      - VOICE_CORS_ORIGIN=${VOICE_CORS_ORIGIN:-*}
+    volumes:
+      # Whisper weights download once into the shared models volume.
+      - ${COMFYSTREAM_MODELS_DIR:-/livepeer/ai/data/models}/voice-hf:/workspace/models/hf
+    depends_on:
+      voice-llm:
+        condition: service_healthy
+    command:
+      - --voice-runner
+      - --host=0.0.0.0
+      - --port=${VOICE_RUNNER_PORT:-8996}
+      - --orchestrator=${LIVEPEER_ORCH_URL:-https://ai1.eliteencoder.net:8936}
+      - --orchSecret=${LIVEPEER_ORCH_SECRET:?set LIVEPEER_ORCH_SECRET}
+      # Orch is host-networked; register loopback like the live-runner.
+      - --runner-url=${VOICE_RUNNER_URL:-http://127.0.0.1:8996}
+      - --capacity=${VOICE_RUNNER_CAPACITY:-1}
+      - --price=${VOICE_RUNNER_PRICE:-0.000001}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - capabilities: [gpu]
+              driver: nvidia
+              device_ids:
+                - "GPU-745244ef-3615-57bd-458f-299fe2289f5a"

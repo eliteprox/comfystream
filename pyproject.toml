@@ -37,6 +37,12 @@ live-runner = [
     "pyyaml",
 ]
 
+voice = [
+    "aiortc>=1.9",
+    "faster-whisper>=1.1",
+    "kokoro-onnx>=0.4",
+]
+
 [project.urls]
 Repository = "https://github.com/yondonfu/comfystream"
 
@@ -45,6 +51,7 @@ comfystream-live-runner = "comfystream.server.live_runner:main"
 comfystream-ffmpeg-runner = "comfystream.server.ffmpeg_runner:main"
 comfystream-capability-runner = "comfystream.server.capability_runner:main"
 comfystream-catalog-runner = "comfystream.server.catalog_runner:main"
+comfystream-voice-runner = "comfystream.server.voice_runner:main"
 
 [tool.setuptools.package-data]
 comfystream = ["assets/**/*.json", "assets/**/*.yaml", "assets/**/*.yml"]

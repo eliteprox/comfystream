@@ -16,6 +16,7 @@ show_help() {
   echo "  --api                   Start ComfyStream API Server only"
   echo "  --ui                    Start ComfyStream UI only"
   echo "  --live-runner           Start ComfyStream as a Livepeer live-runner"
+  echo "  --voice-runner          Start the realtime voice-agent live-runner (WebRTC)"
   echo "  --help                  Show this help message"
   echo ""
 }
@@ -37,6 +38,7 @@ START_COMFYUI=false
 START_API=false
 START_UI=false
 START_LIVE_RUNNER=false
+START_VOICE_RUNNER=false
 
 # First pass: check for service flags and set variables
 for arg in "$@"; do
@@ -52,6 +54,9 @@ for arg in "$@"; do
       ;;
     --live-runner)
       START_LIVE_RUNNER=true
+      ;;
+    --voice-runner)
+      START_VOICE_RUNNER=true
       ;;
   esac
 done
@@ -265,6 +270,18 @@ if [ "$START_LIVE_RUNNER" = true ]; then
     fi
   done
   exec python server/live_runner.py "${shift_args[@]}"
+fi
+
+# Voice-agent path: OpenAI Realtime-compatible WebRTC (STT -> LLM -> TTS).
+if [ "$START_VOICE_RUNNER" = true ]; then
+  conda activate comfystream
+  shift_args=()
+  for arg in "$@"; do
+    if [ "$arg" != "--voice-runner" ]; then
+      shift_args+=("$arg")
+    fi
+  done
+  exec python -m comfystream.server.voice_runner "${shift_args[@]}"
 fi
 
 # If any service flags were specified, start supervisord and the requested services
