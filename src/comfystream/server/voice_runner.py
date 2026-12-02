@@ -764,6 +764,9 @@ def main() -> None:
                 "stt": args.stt_model,
                 "tts": tts.name,
                 "surfaces": ["session", "realtime", "status"],
+                # A WebRTC call's media bypasses the session proxy: whoever holds the
+                # session requests this path through it to keep the session alive.
+                "keepalive": "/healthz",
             },
             separators=(",", ":"),
         )

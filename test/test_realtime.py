@@ -959,3 +959,14 @@ def test_repo_config_stages_the_controlnet_pipeline_beside_sd_turbo():
     # The packaged copy of the workflow matches the checkout.
     packaged = REPO / "src" / "comfystream" / "assets" / SD_TURBO_CN_WORKFLOW
     assert packaged.read_text() == (REPO / SD_TURBO_CN_WORKFLOW).read_text()
+
+
+def test_stream_envelope_declares_its_keepalive(monkeypatch):
+    from comfystream.runner_contract import realtime_envelope
+
+    monkeypatch.setenv("COMFYSTREAM_RUNTIME_IMAGE", "comfystream@sha256:" + "a" * 64)
+    spec = RealtimePipelineSpec(name="ff", app="x/ff", backend="ffmpeg_filter", port=9001, gpu="0")
+    raw = realtime_envelope(spec, compute="gpu", startup_s=5)
+    stream = json.loads(raw)["endpoints"]["stream"]
+    assert stream["keepalive"] == "/health" and stream["stop"] == "/stop"
+    assert len(raw.encode()) <= 1024

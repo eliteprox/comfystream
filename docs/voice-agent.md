@@ -72,6 +72,10 @@ such as a WebSocket, counts for as long as it stays open.
   GET {app_url}/healthz      every 20 s
   ```
 
+  The runner advertises this path as `"keepalive": "/healthz"` in its
+  registration metadata, following the live runner standard's optional
+  session `keepalive` key.
+
   When the keepalives stop, the orchestrator releases the session (reason
   `idle_timeout`), its release callback reaches the runner, and the runner hangs
   up. When the browser drops, the peer connection closes and the runner hangs up
