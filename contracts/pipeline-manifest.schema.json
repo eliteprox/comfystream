@@ -5,124 +5,360 @@
   "description": "pipeline.yaml: what a ComfyUI workflow needs so a runner can provision itself. Node packs are a ComfyUI-Manager snapshot (snapshot.yaml), single-file models use comfy-lock.yaml model entries, Hugging Face snapshots and everything ComfyUI tooling has no field for live under x-comfystream. The Python loader (comfystream.pipelines.manifest) also checks file existence, TODO placeholders and engine placeholders.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "version", "workflow"],
+  "required": [
+    "id",
+    "version",
+    "workflow"
+  ],
   "properties": {
-    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
-    "version": {"const": 1},
-    "kind": {"enum": ["realtime", "capability"], "default": "realtime"},
-    "description": {"type": "string"},
-    "workflow": {"type": "string", "description": "API-format workflow, relative to the manifest"},
-    "snapshot": {"type": "string", "description": "ComfyUI-Manager snapshot, relative to the manifest"},
-    "models": {"type": "array", "items": {"$ref": "#/$defs/model"}},
-    "x-comfystream": {"$ref": "#/$defs/extension"}
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "enum": [
+        "realtime",
+        "capability"
+      ],
+      "default": "realtime"
+    },
+    "description": {
+      "type": "string"
+    },
+    "workflow": {
+      "type": "string",
+      "description": "API-format workflow, relative to the manifest"
+    },
+    "snapshot": {
+      "type": "string",
+      "description": "ComfyUI-Manager snapshot, relative to the manifest"
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/model"
+      }
+    },
+    "x-comfystream": {
+      "$ref": "#/$defs/extension"
+    }
   },
   "$defs": {
-    "sha1": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "sha1": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "model": {
       "type": "object",
-      "required": ["model"],
+      "required": [
+        "model"
+      ],
       "properties": {
-        "model": {"type": "string", "minLength": 1},
-        "type": {"type": "string"},
-        "url": {"type": "string", "pattern": "^https://"},
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https://"
+        },
         "paths": {
           "type": "array",
           "minItems": 1,
           "maxItems": 1,
           "items": {
             "type": "object",
-            "required": ["path"],
-            "properties": {"path": {"type": "string", "pattern": "^(?!/)"}}
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^(?!/)"
+              }
+            }
           }
         },
         "hashes": {
           "type": "array",
           "contains": {
             "type": "object",
-            "required": ["hash", "type"],
-            "properties": {"hash": {"$ref": "#/$defs/sha256"}, "type": {"const": "SHA256"}}
+            "required": [
+              "hash",
+              "type"
+            ],
+            "properties": {
+              "hash": {
+                "$ref": "#/$defs/sha256"
+              },
+              "type": {
+                "const": "SHA256"
+              }
+            }
           }
         },
         "hf": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["repo", "revision"],
+          "required": [
+            "repo",
+            "revision"
+          ],
           "properties": {
-            "repo": {"type": "string", "pattern": "^[^/]+/[^/]+$"},
-            "revision": {"$ref": "#/$defs/sha1"},
-            "allow": {"type": "array", "items": {"type": "string"}}
+            "repo": {
+              "type": "string",
+              "pattern": "^[^/]+/[^/]+$"
+            },
+            "revision": {
+              "$ref": "#/$defs/sha1"
+            },
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         }
       },
       "oneOf": [
-        {"required": ["hf"], "not": {"required": ["url"]}},
-        {"required": ["url", "paths", "hashes"], "not": {"required": ["hf"]}}
+        {
+          "required": [
+            "hf"
+          ],
+          "not": {
+            "required": [
+              "url"
+            ]
+          }
+        },
+        {
+          "required": [
+            "url",
+            "paths",
+            "hashes"
+          ],
+          "not": {
+            "required": [
+              "hf"
+            ]
+          }
+        }
       ]
     },
     "engine": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "output", "run"],
+      "required": [
+        "name",
+        "output",
+        "run"
+      ],
       "properties": {
-        "name": {"type": "string", "minLength": 1},
-        "output": {"type": "string", "pattern": "^(?!/)", "description": "relative to the ComfyUI workspace; may use {sm} {workflow_sha} {id}"},
-        "run": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "may also use {workspace} {workflow} {output}; 'python' is the provisioning interpreter"},
-        "inputs": {"type": "array", "items": {"type": "string"}}
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "output": {
+          "type": "string",
+          "pattern": "^(?!/)",
+          "description": "relative to the ComfyUI workspace; may use {sm} {workflow_sha} {id}"
+        },
+        "run": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          },
+          "description": "may also use {workspace} {workflow} {output}; 'python' is the provisioning interpreter"
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "param": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "description"],
+      "required": [
+        "type",
+        "description"
+      ],
       "properties": {
-        "type": {"enum": ["str", "int", "float", "list"]},
-        "description": {"type": "string", "minLength": 1},
-        "minimum": {"type": "number"},
-        "maximum": {"type": "number"},
-        "allow_empty": {"type": "boolean"},
-        "max_chars": {"type": "integer", "minimum": 1},
-        "choices": {"type": "array", "items": {"type": "string"}},
-        "max_items": {"type": "integer", "minimum": 1}
+        "type": {
+          "enum": [
+            "str",
+            "int",
+            "float",
+            "list"
+          ]
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "minimum": {
+          "type": "number"
+        },
+        "maximum": {
+          "type": "number"
+        },
+        "allow_empty": {
+          "type": "boolean"
+        },
+        "max_chars": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_items": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "extension": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "env_group": {"type": "string", "description": "isolated interpreter ($COMFYSTREAM_ENV_ROOT/<group>/bin/python)"},
+        "env_group": {
+          "type": "string",
+          "description": "isolated interpreter ($COMFYSTREAM_ENV_ROOT/<group>/bin/python)"
+        },
         "requirements": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "min_vram_mb": {"type": "integer", "minimum": 0},
-            "min_compute_capability": {"type": "string", "pattern": "^\\d+\\.\\d+$"}
+            "min_vram_mb": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "min_compute_capability": {
+              "type": "string",
+              "pattern": "^\\d+\\.\\d+$"
+            }
           }
         },
-        "engines": {"type": "array", "items": {"$ref": "#/$defs/engine"}},
+        "engines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/engine"
+          }
+        },
         "realtime": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["backend"],
+          "required": [
+            "backend"
+          ],
           "properties": {
-            "backend": {"enum": ["comfy_workflow", "flux_klein", "h3_clip", "ffmpeg_filter"]},
-            "model": {"type": "string"},
-            "cold_start_s": {"type": "number", "minimum": 0},
-            "fallback_after_s": {"type": "number", "minimum": 0},
-            "session_idle_timeout_s": {"type": "number", "minimum": 0},
-            "env": {"type": "object", "additionalProperties": {"type": "string"}},
-            "presets": {"type": "object", "additionalProperties": {"type": "object", "minProperties": 1}},
+            "backend": {
+              "enum": [
+                "comfy_workflow",
+                "flux_klein",
+                "h3_clip",
+                "ffmpeg_filter"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "cold_start_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "fallback_after_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "session_idle_timeout_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "presets": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "minProperties": 1
+              }
+            },
             "options": {
               "type": "object",
               "properties": {
-                "prompt_nodes": {"type": "array", "items": {"type": "string"}},
-                "size_nodes": {"type": "array", "items": {"type": "string"}},
-                "params": {"type": "array", "items": {"type": "string"}},
-                "param_schema": {"type": "object", "additionalProperties": {"$ref": "#/$defs/param"}},
-                "controlnet_params": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
-                "engine_root": {"type": "string"},
-                "width": {"type": "integer", "minimum": 64},
-                "height": {"type": "integer", "minimum": 64}
+                "prompt_nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "size_nodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "params": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "param_schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/param"
+                  }
+                },
+                "controlnet_params": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "engine_root": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 64
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 64
+                },
+                "param_inputs": {
+                  "type": "object",
+                  "description": "param -> '<node id>.<input>' when the node input is named differently",
+                  "additionalProperties": {
+                    "type": "string",
+                    "pattern": "^[^.]+\\.[^.]+$"
+                  }
+                }
               }
             }
           }

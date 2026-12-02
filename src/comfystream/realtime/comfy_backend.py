@@ -24,6 +24,12 @@ PROMPT_PARAMS = ("prompt", "negative_prompt")
 TEXT_PARAMS = {"prompt", "negative_prompt"}
 # Sampler input carrying every ControlNet strength as JSON {"<index>": scale}.
 SCALES_INPUT = "conditioning_scales"
+IO_CONVERSIONS = {
+    "LoadImage": "LoadTensor",
+    "PrimaryInputLoadImage": "LoadTensor",
+    "PreviewImage": "SaveTensor",
+    "SaveImage": "SaveTensor",
+}
 # The first frame loads models and may build TensorRT engines for a new GPU arch.
 FIRST_FRAME_TIMEOUT_S = 1800.0
 
@@ -64,6 +70,17 @@ class ComfyWorkflowBackend:
             raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
         self.max_t_index: int | None = None
         self.size_nodes = [str(node) for node in options.get("size_nodes", [])]
+        # Param -> (node id, input name) for params whose node input is named
+        # differently or lives on another node (e.g. prompt -> CLIPTextEncode.text).
+        self.param_inputs: dict[str, tuple[str, str]] = {}
+        for name, target in (options.get("param_inputs") or {}).items():
+            node, _, input_name = str(target).partition(".")
+            if not node or not input_name:
+                raise ValueError(f"{spec.name}: param_inputs.{name} must be '<node>.<input>'")
+            self.param_inputs[str(name)] = (node, input_name)
+        unknown = sorted(set(self.param_inputs) - set(self.param_names))
+        if unknown:
+            raise ValueError(f"{spec.name}: param_inputs {unknown} are not in options.params")
         names, extra = spec_params(options)
         self.list_params = {
             name
@@ -103,6 +120,8 @@ class ComfyWorkflowBackend:
         out: dict[str, Any] = {}
         scales = self._base_scales(inputs)
         for key, value in self.params.items():
+            if key in self.param_inputs:
+                continue
             if key in self.controlnet_params:
                 scales[str(self.controlnet_params[key])] = float(value)
             elif isinstance(value, list):
@@ -120,6 +139,12 @@ class ComfyWorkflowBackend:
         for node_id in self._prompt_targets():
             inputs = workflow[node_id]["inputs"]
             inputs.update(self._node_inputs(inputs))
+        for key, (node_id, input_name) in self.param_inputs.items():
+            if key in self.params:
+                value = self.params[key]
+                if isinstance(value, list):
+                    value = ",".join(str(int(item)) for item in value)
+                workflow[node_id]["inputs"][input_name] = value
         return workflow
 
     def _read_defaults(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
@@ -178,8 +203,20 @@ class ComfyWorkflowBackend:
         ]
         self.max_t_index = min(steps) - 1 if steps else None
         targets = self._prompt_targets()
-        if targets:
-            self._defaults = self._read_defaults(workflow[targets[0]]["inputs"])
+        self._defaults = self._read_defaults(workflow[targets[0]]["inputs"]) if targets else {}
+        for key, (node_id, input_name) in self.param_inputs.items():
+            inputs = workflow.get(node_id, {}).get("inputs", {})
+            if input_name not in inputs:
+                raise ValueError(
+                    f"{self.workflow_path.name}: param_inputs.{key} -> {node_id}.{input_name} "
+                    "is not a node input"
+                )
+            value = inputs[input_name]
+            if key in self.list_params:
+                value = [int(item) for item in str(value).split(",") if item.strip()]
+            elif key in TEXT_PARAMS:
+                value = str(value)
+            self._defaults[key] = value
         self._check(self._defaults)
         self.params = dict(self._defaults)
 
@@ -211,7 +248,11 @@ class ComfyWorkflowBackend:
 
     def _require_workflow_active(self) -> None:
         """Fail the load when ComfyStream fell back to its passthrough workflow."""
-        expected = {node["class_type"] for node in self.workflow.values()}
+        # ComfyStream swaps image I/O nodes for tensor I/O (utils.convert_prompt).
+        expected = {
+            IO_CONVERSIONS.get(node["class_type"], node["class_type"])
+            for node in self.workflow.values()
+        }
         active = self.pipeline.client.current_prompts if self.pipeline else []
         running = {
             node["class_type"]

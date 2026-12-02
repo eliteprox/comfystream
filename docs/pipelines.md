@@ -18,6 +18,7 @@ Current manifests:
 | `streamdiffusion/sd-turbo` | `live/sd-turbo` | prompt-only restyle |
 | `streamdiffusion/sd-turbo-controlnet` | `live/sd-turbo-controlnet` | depth / soft-edge / color ControlNets, live scales |
 | `streamdiffusion/sdxl-turbo` | (example config) | SDXL-Turbo; not yet run on a GPU |
+| `sd15/depth-face-trt` | (not deployed) | SD1.5 DMD TensorRT + depth/face ControlNets + feature bank; not yet run on a GPU |
 
 | Part | Format | Installed by |
 | --- | --- | --- |
@@ -53,6 +54,7 @@ How the entry and the manifest combine:
 - `options`, `env` and `presets` merge key by key.
 - The resolved spec carries `options.pipeline_id` and `options.pipeline_revision`. The revision is a sha256 over the workflow bytes, node commits, model pins, engine recipes and realtime options. It excludes ports, prices and GPUs.
 - `options.param_schema` defines params for this pipeline only (`{name: {type: str|int|float|list, description, minimum, maximum, choices, max_items}}`). List them in `options.params` too. A param reaches the prompt node's input of the same name; list values arrive as comma-separated strings.
+- `options.param_inputs` routes a param to a differently named input or another node (`{prompt: "5.text", negative_prompt: "6.text"}` for CLIPTextEncode graphs).
 - `options.size_nodes` lists nodes whose `width`/`height` follow the pipeline's. With StreamDiffusion's dynamic engines (384–1024 px), the same manifest can serve several resolutions without new engines. See `configs/realtime.4090-5090.example.yaml` (`sdxl-turbo-768`).
 - If `COMFYSTREAM_ENV_ROOT` is set and `<root>/<env_group>/bin/python` exists, the pipeline's worker process runs under that interpreter. This is how pipelines with conflicting dependencies share one runner.
 

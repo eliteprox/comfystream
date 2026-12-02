@@ -699,10 +699,11 @@ def test_index_lists_every_published_manifest():
     by_id = {entry["id"]: entry for entry in catalogue}
     assert set(by_id) == {
         "flux.flux-klein",
+        "sd15.depth-face-trt",
         "streamdiffusion.sd-turbo",
         "streamdiffusion.sd-turbo-controlnet",
         "streamdiffusion.sdxl-turbo",
-    }  # drafts/ excluded
+    }
     cn = by_id["streamdiffusion.sd-turbo-controlnet"]
     assert cn["path"] == "pipelines/streamdiffusion/sd-turbo-controlnet"
     assert cn["revision"] == load_manifest(SD_CN).revision()
@@ -720,3 +721,55 @@ def test_committed_index_is_current():
         "regenerate: python -m comfystream.pipelines.index pipelines --source <repo@ref> "
         "> pipelines/index.yaml"
     )
+
+
+def test_param_inputs_route_prompts_to_clip_text_nodes():
+    from comfystream.realtime.comfy_backend import ComfyWorkflowBackend
+    from comfystream.realtime.spec import RealtimePipelineSpec
+
+    manifest = load_manifest(REPO / "pipelines" / "sd15" / "depth-face-trt")
+    entry = manifest.realtime_entry()
+    spec = RealtimePipelineSpec(
+        name="sd15", app="x/sd15", backend="comfy_workflow", port=9400, options=entry["options"]
+    )
+    backend = ComfyWorkflowBackend(spec)
+    backend._load_workflow()
+    assert backend.defaults() == {
+        "prompt": "beautiful pencil sketch, masterpiece ",
+        "negative_prompt": "",
+    }
+    backend.params.update(prompt="neon portrait", negative_prompt="blurry")
+    rendered = backend._render_workflow()
+    assert rendered["5"]["inputs"]["text"] == "neon portrait"
+    assert rendered["6"]["inputs"]["text"] == "blurry"
+    assert "prompt" not in rendered["5"]["inputs"]
+    # The image I/O nodes count as the tensor nodes ComfyStream swaps them for.
+    backend.pipeline = SimpleNamespace(
+        client=SimpleNamespace(
+            current_prompts=[
+                {
+                    key: {
+                        "class_type": {"LoadImage": "LoadTensor", "PreviewImage": "SaveTensor"}.get(
+                            node["class_type"], node["class_type"]
+                        )
+                    }
+                    for key, node in backend.workflow.items()
+                }
+            ]
+        )
+    )
+    backend._require_workflow_active()
+
+
+def test_param_inputs_must_point_at_real_inputs(tmp_path):
+    from comfystream.realtime.comfy_backend import ComfyWorkflowBackend
+    from comfystream.realtime.spec import RealtimePipelineSpec
+
+    entry = load_manifest(REPO / "pipelines" / "sd15" / "depth-face-trt").realtime_entry()
+    options = {**entry["options"], "param_inputs": {"prompt": "5.prompt"}}
+    spec = RealtimePipelineSpec(
+        name="sd15", app="x/sd15", backend="comfy_workflow", port=9401, options=options
+    )
+    backend = ComfyWorkflowBackend(spec)
+    with pytest.raises(ValueError, match="5.prompt"):
+        backend._load_workflow()

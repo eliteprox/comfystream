@@ -24,6 +24,42 @@ pipelines:
   - cosmic
   - neon-stage
   - watercolor
+- id: sd15.depth-face-trt
+  kind: realtime
+  description: SD1.5 DMD TensorRT restyle with depth + face ControlNets and feature
+    bank
+  path: pipelines/sd15/depth-face-trt
+  revision: sha256:7bdd49c8b469e5b27503c29234c22a5e4b39cb84a484f159dea03926433c51a0
+  backend: comfy_workflow
+  model: Lykon/dreamshaper-8 (DMD 1k-step)
+  env_group: sd15
+  node_packs:
+    https://github.com/yondonfu/ComfyUI-Torch-Compile: 28b36d2569b39c303b2d9b0e5540ec5d628164af
+    https://github.com/livepeer/ComfyUI-Stream-Pack: 33d26c480871a69676e2dc60e6c097971f0b828e
+    https://github.com/ryanontheinside/ComfyUI_TensorRT: cb1e540e5e5e35ec335cce1ba3dee38895217698
+    https://github.com/yuvraj108c/ComfyUI-Depth-Anything-Tensorrt: ede57bac05059731f955c1b1563af2c1947f999a
+  models:
+  - https://huggingface.co/ZeqiangLai/dreamshaper-8-dmd-1kstep/resolve/50ed436ddb2427bd1e62724aa5abc934eda65da0/diffusion_pytorch_model.safetensors
+  - https://huggingface.co/ZeqiangLai/dreamshaper-8-dmd-1kstep/resolve/50ed436ddb2427bd1e62724aa5abc934eda65da0/config.json
+  - https://huggingface.co/Lykon/dreamshaper-8/resolve/a7e52b98680b1ba8ff7bce97c7f9f2e2e5337917/text_encoder/model.fp16.safetensors
+  - https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1p_sd15_depth_fp16.safetensors
+  - https://huggingface.co/CrucibleAI/ControlNetMediaPipeFace/resolve/f6ed75cc495674bea8bf7409ef3d0e5bfb7d8c90/control_v2p_sd15_mediapipe_face.safetensors
+  - https://raw.githubusercontent.com/madebyollin/taesd/fdbae2df989db95761f482efb8977e1182fb68d2/taesd_encoder.pth
+  - https://raw.githubusercontent.com/madebyollin/taesd/fdbae2df989db95761f482efb8977e1182fb68d2/taesd_decoder.pth
+  - https://huggingface.co/yuvraj108c/Depth-Anything-2-Onnx/resolve/4bae4e2a0b039cec4439376322c05e1531802c2f/depth_anything_v2_vitb.onnx
+  engines:
+  - depth-anything
+  - dreamshaper-static-512
+  requirements:
+    min_vram_mb: 8000
+    min_compute_capability: '8.6'
+  params:
+  - prompt
+  - negative_prompt
+  presets:
+  - neon
+  - pencil
+  - watercolor
 - id: streamdiffusion.sd-turbo
   kind: realtime
   description: SD-Turbo light restyle (prompt only)

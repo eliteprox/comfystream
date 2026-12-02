@@ -1,4 +1,7 @@
-comfyui: TODO
+# ComfyUI-Manager snapshot (save-snapshot format). Drafted by
+# comfystream.pipelines.init from workflows/comfyui/sd15-multi-cnet-depthanything-face.json,
+# with the Depth-Anything registry id resolved to its repository by hand.
+comfyui: 30c259cac8c08ff8d015f9aff3151cb525c9b702
 git_custom_nodes:
   https://github.com/yondonfu/ComfyUI-Torch-Compile:
     hash: 28b36d2569b39c303b2d9b0e5540ec5d628164af
@@ -8,6 +11,9 @@ git_custom_nodes:
     disabled: false
   https://github.com/ryanontheinside/ComfyUI_TensorRT:
     hash: cb1e540e5e5e35ec335cce1ba3dee38895217698
+    disabled: false
+  https://github.com/yuvraj108c/ComfyUI-Depth-Anything-Tensorrt:
+    hash: ede57bac05059731f955c1b1563af2c1947f999a
     disabled: false
 cnr_custom_nodes: {}
 file_custom_nodes: []
