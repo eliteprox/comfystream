@@ -35,7 +35,7 @@ stays unchanged until the client signs off.
 
 | Repo | Branch | Commit | Contents |
 | --- | --- | --- | --- |
-| `eliteprox/comfystream` (GitHub) | `feat/pipeline-manifests` | `3035e75` (and later) | pipeline, params, fallback, manifests, provisioner, fit tool, build change |
+| `eliteprox/comfystream` (GitHub) | `feat/pipeline-manifests` | head of the branch (`c66c3bb` or later) | pipeline, params, fallback, manifests, provisioner, fit tool, build change |
 | `muxionlabs/ComfyUI-StreamDiffusion` (GitHub) | `feat/multi-controlnet-live-params` | `13e44c2` | multi-ControlNet config, per-ControlNet live scales, prompt easing |
 
 The comfystream branch is based on `feat/voice-agent-runner`, not `main`. It
