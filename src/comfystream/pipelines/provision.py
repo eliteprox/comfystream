@@ -99,6 +99,27 @@ def _repo_dir(url: str) -> str:
     return name[:-4] if name.endswith(".git") else name
 
 
+DEPENDENCY_FILES = ("requirements.txt", "install.py", "pyproject.toml", "setup.py")
+
+
+def _checkout_if_deps_unchanged(
+    path: Path, head: str, commit: str, runner: Callable[..., Any]
+) -> bool:
+    """Fetch ``commit`` and check it out when no dependency file differs from ``head``."""
+    git = ["git", "-C", str(path)]
+    fetched = runner([*git, "fetch", "--quiet", "origin", commit], check=False)
+    if fetched.returncode != 0:
+        return False
+    diff = runner([*git, "diff", "--quiet", head, commit, "--", *DEPENDENCY_FILES], check=False)
+    if diff.returncode != 0:  # 1 = dependency files changed; >1 = git error
+        return False
+    runner([*git, "checkout", "--quiet", commit], check=True)
+    log.info(
+        "%s: %s -> %s (dependencies unchanged; checkout only)", path.name, head[:7], commit[:7]
+    )
+    return True
+
+
 def snapshot_command(ctx: Context, snapshot: Path) -> list[str]:
     """comfy-cli when installed, else ComfyUI-Manager's own cm-cli."""
     comfy = shutil.which("comfy")
@@ -133,6 +154,21 @@ def node_steps(manifest: PipelineManifest, ctx: Context) -> list[Step]:
     command = snapshot_command(ctx, manifest.snapshot)
 
     def restore() -> None:
+        # Fast path: a pack that is installed but on another commit, whose
+        # dependency files are identical at both commits, only needs a
+        # checkout. Re-running its pip install could replace the runtime's
+        # pinned torch/xformers for no benefit.
+        pending = {}
+        for url, commit in manifest.custom_nodes().items():
+            path = ctx.workspace / "custom_nodes" / _repo_dir(url)
+            head = _git_head(path, ctx.runner)
+            if head == commit:
+                continue
+            if head and _checkout_if_deps_unchanged(path, head, commit, ctx.runner):
+                continue
+            pending[url] = commit
+        if not pending:
+            return
         if not Path(command[0]).exists() and not shutil.which(command[0]):
             raise RuntimeError("neither comfy-cli nor ComfyUI-Manager cm-cli is available")
         if command[1].endswith("cm-cli.py") and not Path(command[1]).exists():

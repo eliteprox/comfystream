@@ -170,16 +170,26 @@ def test_repo_config_resolves_the_staged_manifest():
 
 
 class FakeRunner:
-    """Stands in for subprocess.run: git HEADs and recorded commands."""
+    """Stands in for subprocess.run: git plumbing plus recorded commands."""
 
-    def __init__(self, heads: dict[str, str]):
+    def __init__(self, heads: dict[str, str], deps_changed: bool = False):
         self.heads = heads
+        self.deps_changed = deps_changed
         self.commands: list[list[str]] = []
+        self.git: list[list[str]] = []
 
     def __call__(self, command, **kwargs):
         if command[:2] == ["git", "-C"]:
-            head = self.heads.get(Path(command[2]).name, "")
-            return SimpleNamespace(returncode=0 if head else 1, stdout=head + "\n")
+            name, verb = Path(command[2]).name, command[3]
+            self.git.append(list(command[3:]))
+            if verb == "rev-parse":
+                head = self.heads.get(name, "")
+                return SimpleNamespace(returncode=0 if head else 1, stdout=head + "\n")
+            if verb == "diff":
+                return SimpleNamespace(returncode=1 if self.deps_changed else 0, stdout="")
+            if verb == "checkout":
+                self.heads[name] = command[-1]
+            return SimpleNamespace(returncode=0, stdout="")
         self.commands.append(list(command))
         if "--out" in command:
             Path(command[command.index("--out") + 1]).write_text("engine")
@@ -203,7 +213,8 @@ def _ctx(tmp_path: Path, runner: FakeRunner, cc: str = "8.9"):
 
 def test_provision_plans_runs_and_is_idempotent(tmp_path, monkeypatch):
     manifest = load_manifest(_manifest_dir(tmp_path, MINIMAL % PAYLOAD_SHA))
-    runner = FakeRunner({"Node-Pack": "0" * 40})
+    # The pack's requirements changed between commits, so the snapshot is restored.
+    runner = FakeRunner({"Node-Pack": "0" * 40}, deps_changed=True)
     ctx = _ctx(tmp_path, runner)
     monkeypatch.setattr(provision_module.shutil, "which", lambda name: None)
     cm_cli = ctx.workspace / "custom_nodes" / "ComfyUI-Manager" / "cm-cli.py"
@@ -243,6 +254,21 @@ def test_provision_plans_runs_and_is_idempotent(tmp_path, monkeypatch):
     ctx.state = provision_module._load_state(ctx.workspace)
     assert provision_module.provision([manifest], ctx, out=lines.append)
     assert runner.commands == [] and all("[ok  ]" in line for line in lines[1:])
+
+
+def test_node_with_unchanged_dependencies_is_only_checked_out(tmp_path):
+    manifest = load_manifest(_manifest_dir(tmp_path, MINIMAL % PAYLOAD_SHA))
+    runner = FakeRunner({"Node-Pack": "0" * 40})
+    ctx = _ctx(tmp_path, runner)
+    (step,) = provision_module.node_steps(manifest, ctx)
+    assert not step.done and "0000000 -> 1111111" in step.detail
+    step.action()
+    # No snapshot restore (so no pip install): fetch, compare deps, checkout.
+    assert runner.commands == []
+    verbs = [call[0] for call in runner.git if call[0] != "rev-parse"]
+    assert verbs == ["fetch", "diff", "checkout"]
+    assert runner.git[-1] == ["checkout", "--quiet", "1" * 40]
+    assert provision_module.node_steps(manifest, ctx)[0].done
 
 
 def test_engines_rebuild_for_another_gpu_arch(tmp_path):
