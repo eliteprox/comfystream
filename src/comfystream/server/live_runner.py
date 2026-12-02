@@ -872,6 +872,16 @@ def main() -> None:
     realtime_specs, realtime_capacity = (
         load_realtime_config(args.realtime_config) if args.realtime_config else ([], None)
     )
+    if realtime_specs and os.environ.get("COMFYSTREAM_REQUIRE_PROVISIONED", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    ):
+        from comfystream.pipelines.provision import gate_provisioned
+
+        realtime_specs, refused = gate_provisioned(realtime_specs, args.workspace)
+        for name, reason in refused:
+            log.error("realtime pipeline=%s not registered: %s", name, reason)
     workflow_gpu = os.environ.get("COMFYSTREAM_WORKFLOW_GPU", "")
     if contract_enabled() and realtime_specs and os.environ.get("COMFYSTREAM_GPU_CAPACITY_GROUP"):
         managed_gpus = {spec.gpu for spec in realtime_specs if spec.gpu}

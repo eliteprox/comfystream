@@ -16,7 +16,8 @@ is safe to re-run (at image build, at container start, or by an operator):
 * engines TensorRT builds, recorded per GPU compute capability so a different
           GPU arch rebuilds.
 
-Results are written to <workspace>/.comfystream/provisioned.json.
+Results are written to <workspace>/models/.comfystream/provisioned.json, on the
+model volume, so they outlive the container that ran the provisioning.
 """
 
 from __future__ import annotations
@@ -42,7 +43,8 @@ from comfystream.pipelines.manifest import ManifestError, PipelineManifest, load
 
 log = logging.getLogger("comfystream.provision")
 
-STATE_FILE = ".comfystream/provisioned.json"
+# On the model volume: provisioning usually runs in a throwaway container.
+STATE_FILE = "models/.comfystream/provisioned.json"
 CHUNK = 8 * 1024 * 1024
 
 
@@ -195,8 +197,15 @@ def node_steps(manifest: PipelineManifest, ctx: Context) -> list[Step]:
     ]
 
 
-def _hf_snapshot_dir(ctx: Context, repo: str, revision: str) -> Path:
-    return ctx.hf_cache / f"models--{repo.replace('/', '--')}" / "snapshots" / revision
+def _hf_snapshot_dir(ctx: Context, repo: str, revision: str, cache: Path | None = None) -> Path:
+    root = cache or ctx.hf_cache
+    return root / f"models--{repo.replace('/', '--')}" / "snapshots" / revision
+
+
+def hf_cache_for(manifest: PipelineManifest, ctx: Context) -> Path:
+    """The HF cache the pipeline reads at runtime (its realtime env), else the default."""
+    env = (manifest.realtime or {}).get("env") or {}
+    return Path(env["HF_HUB_CACHE"]) if env.get("HF_HUB_CACHE") else ctx.hf_cache
 
 
 def _sha256(path: Path) -> str:
@@ -249,19 +258,27 @@ def download(url: str, target: Path, sha256: str) -> None:
 
 def model_steps(manifest: PipelineManifest, ctx: Context) -> list[Step]:
     steps = []
+    cache = hf_cache_for(manifest, ctx)
     for model in manifest.models:
         if model.is_hf:
-            target = _hf_snapshot_dir(ctx, model.hf_repo, model.hf_revision)
+            target = _hf_snapshot_dir(ctx, model.hf_repo, model.hf_revision, cache)
             done = target.is_dir() and any(target.iterdir())
 
             def fetch(model=model) -> None:
+                # A missing cache root usually means its volume is not mounted
+                # here; downloading would fill the container and be lost.
+                if not cache.is_dir():
+                    raise RuntimeError(
+                        f"HF cache {cache} does not exist; mount the pipeline's model "
+                        f"volume there (or create it) and re-run"
+                    )
                 from huggingface_hub import snapshot_download
 
                 snapshot_download(
                     repo_id=model.hf_repo,
                     revision=model.hf_revision,
                     allow_patterns=list(model.hf_allow) or None,
-                    cache_dir=str(ctx.hf_cache),
+                    cache_dir=str(cache),
                 )
 
             steps.append(
@@ -302,17 +319,18 @@ def compute_capability(runner: Callable[..., Any] = subprocess.run) -> str:
 def engine_steps(manifest: PipelineManifest, ctx: Context) -> list[Step]:
     steps = []
     built = ctx.state.setdefault("engines", {})
+    values = manifest.engine_values(ctx.compute_capability)
     for engine in manifest.engines:
-        output = ctx.workspace / engine.output
+        output = engine.output_path(ctx.workspace, **values)
         record = built.get(str(output))
         same_arch = record is None or record.get("compute_capability") == ctx.compute_capability
         done = output.is_file() and same_arch
-        detail = engine.output
+        detail = str(output.relative_to(ctx.workspace))
         if output.is_file() and not same_arch:
             detail += (
                 f" (built for sm {record['compute_capability']}, GPU is {ctx.compute_capability})"
             )
-        command = engine.command(ctx.workspace)
+        command = engine.command(ctx.workspace, **values)
         if command and command[0] == "python":
             command[0] = ctx.python
 
@@ -400,6 +418,44 @@ def provision(
 def is_provisioned(workspace: str | Path, manifest: PipelineManifest) -> bool:
     record = _load_state(Path(workspace)).get("pipelines", {}).get(manifest.id) or {}
     return bool(record.get("complete")) and record.get("revision") == manifest.revision()
+
+
+def unprovisioned_reason(
+    workspace: str | Path, pipeline_id: str, revision: str, state: dict | None = None
+) -> str:
+    """Why a resolved spec's manifest revision is not provisioned ("" when it is)."""
+    state = _load_state(Path(workspace)) if state is None else state
+    record = state.get("pipelines", {}).get(pipeline_id)
+    if not record:
+        return f"{pipeline_id} has never been provisioned"
+    if record.get("revision") != revision:
+        return (
+            f"{pipeline_id} was provisioned at {str(record.get('revision'))[:19]}, "
+            f"config wants {revision[:19]}"
+        )
+    if not record.get("complete"):
+        return f"{pipeline_id} provisioning is incomplete"
+    return ""
+
+
+def gate_provisioned(specs: list, workspace: str | Path) -> tuple[list, list[tuple[str, str]]]:
+    """Split specs into (registrable, refused) by their manifest's provision state.
+
+    Specs without a manifest (inline realtime.yaml entries) always pass.
+    """
+    state = _load_state(Path(workspace))
+    keep, refused = [], []
+    for spec in specs:
+        pipeline_id = spec.options.get("pipeline_id")
+        revision = spec.options.get("pipeline_revision")
+        reason = (
+            unprovisioned_reason(workspace, pipeline_id, revision, state) if pipeline_id else ""
+        )
+        if reason:
+            refused.append((spec.name, reason))
+        else:
+            keep.append(spec)
+    return keep, refused
 
 
 def main(argv: list[str] | None = None) -> int:

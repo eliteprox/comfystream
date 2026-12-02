@@ -71,6 +71,9 @@ REALTIME_KEYS = {
 }
 
 
+ENGINE_PLACEHOLDERS = {"sm", "workflow_sha", "id", "workspace", "workflow", "output"}
+
+
 class ManifestError(ValueError):
     pass
 
@@ -100,15 +103,27 @@ class ModelEntry:
 
 @dataclass(frozen=True, slots=True)
 class EngineStep:
-    """A TensorRT build. ``run`` may use {output} and {workspace} placeholders."""
+    """A TensorRT build.
+
+    ``output`` and ``run`` may use {sm} (e.g. sm89: engines are per GPU arch),
+    {workflow_sha} (first 12 hex of the workflow's sha256) and {id}; ``run``
+    may also use {output}, {workspace} and {workflow} (absolute paths).
+    """
 
     name: str
     output: str
     run: tuple[str, ...]
     inputs: tuple[str, ...] = ()
 
-    def command(self, workspace: Path) -> list[str]:
-        values = {"output": str(workspace / self.output), "workspace": str(workspace)}
+    def output_path(self, workspace: Path, **values: str) -> Path:
+        return workspace / self.output.format(**values)
+
+    def command(self, workspace: Path, **values: str) -> list[str]:
+        values = {
+            **values,
+            "workspace": str(workspace),
+            "output": str(self.output_path(workspace, **values)),
+        }
         return [part.format(**values) for part in self.run]
 
 
@@ -136,6 +151,19 @@ class PipelineManifest:
         if self.snapshot is None:
             return {}
         return yaml.safe_load(self.snapshot.read_text(encoding="utf-8")) or {}
+
+    def workflow_sha(self) -> str:
+        return hashlib.sha256(self.workflow.read_bytes()).hexdigest()
+
+    def engine_values(self, compute_capability: str) -> dict[str, str]:
+        """Placeholder values for engine steps on a GPU of ``compute_capability``."""
+        sm = "sm" + compute_capability.replace(".", "") if compute_capability else "sm"
+        return {
+            "sm": sm,
+            "workflow_sha": self.workflow_sha()[:12],
+            "id": self.id,
+            "workflow": str(self.workflow),
+        }
 
     def custom_nodes(self) -> dict[str, str]:
         """Git node packs the snapshot pins: url -> commit."""
@@ -251,6 +279,14 @@ def _parse_engine(where: str, raw: Any) -> EngineStep:
         f"{where} {name}",
         "output must be relative to the ComfyUI workspace",
     )
+    for part in (output, *run):
+        try:
+            part.format(**{key: "x" for key in ENGINE_PLACEHOLDERS})
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ManifestError(
+                f"{where} {name}: unknown placeholder {exc} in {part!r}; "
+                f"use {sorted(ENGINE_PLACEHOLDERS)}"
+            ) from None
     inputs = raw.get("inputs") or []
     return EngineStep(
         name=name, output=output, run=tuple(run), inputs=tuple(str(item) for item in inputs)
@@ -265,6 +301,15 @@ def _parse_cc(where: str, raw: Any) -> tuple[int, int]:
     return int(match.group(1)), int(match.group(2))
 
 
+def _todos(value: Any, where: str = "") -> list[str]:
+    """Paths of draft placeholders ("TODO") left in a parsed YAML document."""
+    if isinstance(value, dict):
+        return [hit for key, item in value.items() for hit in _todos(item, f"{where}.{key}")]
+    if isinstance(value, list):
+        return [hit for i, item in enumerate(value) for hit in _todos(item, f"{where}[{i}]")]
+    return [where.lstrip(".")] if isinstance(value, str) and "TODO" in value else []
+
+
 def load_manifest(path: str | Path) -> PipelineManifest:
     path = Path(path).resolve()
     if path.is_dir():
@@ -275,6 +320,8 @@ def load_manifest(path: str | Path) -> PipelineManifest:
     except OSError as exc:
         raise ManifestError(f"{where}: {exc}") from exc
     _require(isinstance(raw, dict), where, "manifest must be a mapping")
+    todos = _todos(raw)
+    _require(not todos, where, f"draft still has TODO at {', '.join(todos[:5])}")
     unknown = set(raw) - TOP_KEYS
     _require(not unknown, where, f"unknown keys {sorted(unknown)}")
     _require(raw.get("version") == MANIFEST_VERSION, where, f"version must be {MANIFEST_VERSION}")
@@ -293,6 +340,8 @@ def load_manifest(path: str | Path) -> PipelineManifest:
     if raw.get("snapshot"):
         snapshot = (root / str(raw["snapshot"])).resolve()
         _require(snapshot.is_file(), where, f"snapshot {snapshot} not found")
+        todos = _todos(yaml.safe_load(snapshot.read_text(encoding="utf-8")) or {})
+        _require(not todos, where, f"snapshot still has TODO at {', '.join(todos[:5])}")
     models = tuple(_parse_model(f"{where} models", item) for item in raw.get("models") or [])
     names = [model.name for model in models]
     _require(len(set(names)) == len(names), where, "model names must be unique")

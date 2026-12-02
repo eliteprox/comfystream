@@ -58,7 +58,7 @@ from comfystream.realtime.api import (
 )
 from comfystream.realtime.fallback import FallbackFrames
 from comfystream.realtime.gpu import gpu_usage, pinned_gpu
-from comfystream.realtime.params import ParamError, schema_json, validate_params
+from comfystream.realtime.params import ParamError, schema_json, spec_params, validate_params
 from comfystream.realtime.session import (
     ACTIVE,
     COMPLETED,
@@ -688,7 +688,7 @@ class PipelineWorker:
             "sessions": sorted(self.sessions),
             "error": self.error,
             "pipeline": self.pipeline_info(),
-            "params": schema_json(self.spec.backend, self.spec.options.get("params")),
+            "params": schema_json(self.spec.backend, *spec_params(self.spec.options)),
             "presets": sorted(self.spec.presets),
             "fallbacks": sorted({DEFAULT_FALLBACK, LAST_FRAME_FALLBACK, *self.spec.fallbacks}),
             "gpu": gpu_usage(),
@@ -1237,9 +1237,10 @@ class PipelineWorker:
         if self.spec.single_shot is None:
             raise ApiError(404, "not_found", "this pipeline has no single-shot route")
         body = await read_json_object(request)
-        names = self.spec.options.get("params")
         try:
-            params = validate_params(self.spec.backend, body, names if isinstance(names, list) else None)
+            params = validate_params(
+                self.spec.backend, body, *spec_params(self.spec.options)
+            )
         except ParamError as exc:
             raise ApiError(400, exc.code, exc.message, exc.field) from exc
         async with self._session_lock:
