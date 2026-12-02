@@ -84,7 +84,8 @@ def test_repo_manifest_loads_and_pins_everything():
         "thibaud/controlnet-sd21-hed-diffusers",
         "thibaud/controlnet-sd21-color-diffusers",
     } <= hf
-    assert [engine.name for engine in manifest.engines] == ["depth-anything"]
+    # The depth engine first: the StreamDiffusion build loads the depth preprocessor.
+    assert [engine.name for engine in manifest.engines] == ["depth-anything", "streamdiffusion"]
     # The engine the workflow's depth_tensorrt preprocessor loads is the one built.
     engine = manifest.engines[0].output
     assert engine.split("/", 1)[1] in manifest.workflow.read_text()
@@ -201,6 +202,7 @@ class FakeRunner:
 def _ctx(tmp_path: Path, runner: FakeRunner, cc: str = "8.9"):
     workspace = tmp_path / "ComfyUI"
     (workspace / "custom_nodes" / "Node-Pack" / ".git").mkdir(parents=True)
+    (tmp_path / "hf").mkdir(exist_ok=True)
     return provision_module.Context(
         workspace=workspace,
         hf_cache=tmp_path / "hf",
@@ -317,7 +319,11 @@ def test_download_rejects_a_hash_mismatch(tmp_path, monkeypatch):
 
 def test_load_targets_expands_realtime_configs():
     manifests = provision_module.load_targets([str(REPO / "configs" / "realtime.yaml")])
-    assert [m.id for m in manifests] == ["streamdiffusion.sd-turbo-controlnet"]
+    assert {m.id for m in manifests} == {
+        "flux.flux-klein",
+        "streamdiffusion.sd-turbo",
+        "streamdiffusion.sd-turbo-controlnet",
+    }
 
 
 GPUS = [
@@ -377,3 +383,288 @@ def test_compute_capability_without_a_gpu():
 
     assert provision_module.compute_capability(missing) == ""
     assert subprocess  # imported for parity with the real runner
+
+
+# --- Phase 1: param schemas, provision gate, authoring ---------------------------------
+
+
+def test_pipeline_defined_params_validate_and_reach_presets(tmp_path):
+    from comfystream.realtime.params import ParamError, spec_params, validate_params
+
+    body = (
+        (MINIMAL % PAYLOAD_SHA)
+        .replace(
+            'options: {prompt_nodes: ["1"], width: 256, height: 256}',
+            "options:\n"
+            '      prompt_nodes: ["1"]\n'
+            "      params: [prompt, strength, steps]\n"
+            "      param_schema:\n"
+            "        strength: {type: float, description: How far to restyle, minimum: 0, maximum: 1}\n"
+            "        steps: {type: list, description: Timesteps, minimum: 0, maximum: 9, max_items: 2}\n",
+        )
+        .replace("b: {prompt: also manifest}", "b: {prompt: also manifest, strength: 0.25}")
+    )
+    root = _manifest_dir(tmp_path, body)
+    config = tmp_path / "realtime.yaml"
+    config.write_text(f"pipelines:\n  p: {{pipeline: {root.name}, app: x/p, port: 9203}}\n")
+    (spec,), _ = load_realtime_config(config)
+    assert spec.presets["b"] == {"prompt": "also manifest", "strength": 0.25}
+    names, extra = spec_params(spec.options)
+    assert validate_params(spec.backend, {"steps": "3,7"}, names, extra) == {"steps": [3, 7]}
+    with pytest.raises(ParamError):
+        validate_params(spec.backend, {"strength": 2}, names, extra)
+    bad = config.read_text().replace(
+        "port: 9203}", "port: 9203, options: {param_schema: {x: {type: blob}}}}"
+    )
+    config.write_text(bad)
+    with pytest.raises(RealtimeSpecError, match="param_schema"):
+        load_realtime_config(config)
+
+
+def test_gate_refuses_unprovisioned_manifest_pipelines(tmp_path):
+    specs, _ = load_realtime_config(REPO / "configs" / "realtime.yaml")
+    workspace = tmp_path / "ComfyUI"
+    keep, refused = provision_module.gate_provisioned(specs, workspace)
+    assert keep == [] and {name for name, _ in refused} == {
+        "flux-klein",
+        "sd-turbo",
+        "sd-turbo-controlnet",
+    }
+    by_name = {spec.name: spec for spec in specs}
+    state = {
+        "pipelines": {
+            "flux.flux-klein": {
+                "revision": by_name["flux-klein"].options["pipeline_revision"],
+                "complete": True,
+            },
+            "streamdiffusion.sd-turbo": {"revision": "sha256:old", "complete": True},
+            "streamdiffusion.sd-turbo-controlnet": {
+                "revision": by_name["sd-turbo-controlnet"].options["pipeline_revision"],
+                "complete": False,
+            },
+        }
+    }
+    provision_module._save_state(workspace, state)
+    keep, refused = provision_module.gate_provisioned(specs, workspace)
+    assert [spec.name for spec in keep] == ["flux-klein"]
+    reasons = dict(refused)
+    assert "config wants" in reasons["sd-turbo"]
+    assert "incomplete" in reasons["sd-turbo-controlnet"]
+
+
+def test_init_drafts_snapshot_and_models_from_a_ui_workflow(tmp_path):
+    from comfystream.pipelines import init as init_module
+
+    ui = REPO / "workflows" / "comfyui" / "sd15-multi-cnet-depthanything-face.json"
+    api = REPO / "workflows" / "comfystream" / "sd15-multi-cnet-depthanything-face-api.json"
+    out = tmp_path / "draft"
+    assert (
+        init_module.main([str(ui), "--api", str(api), "--id", "sd15.face", "--out", str(out)]) == 0
+    )
+    snapshot = __import__("yaml").safe_load((out / "snapshot.yaml").read_text())
+    assert (
+        snapshot["git_custom_nodes"]["https://github.com/livepeer/ComfyUI-Stream-Pack"]["hash"]
+        == "33d26c480871a69676e2dc60e6c097971f0b828e"
+    )
+    assert "https://github.com/ryanontheinside/ComfyUI_TensorRT" in snapshot["git_custom_nodes"]
+    text = (out / "pipeline.yaml").read_text()
+    # Registry packs pinned to commits need --registry; model widgets need sources.
+    assert "comfyui-torch-compile@28b36d2" in text
+    assert "control_v11f1p_sd15_depth_fp16.safetensors" in text
+    assert (out / "workflow-api.json").read_bytes() == api.read_bytes()
+    with pytest.raises(ManifestError, match="TODO"):
+        load_manifest(out)
+    # With the registry resolving the id, the commit becomes a git node.
+    git, _, notes = init_module.node_packs(
+        __import__("json").loads(ui.read_text()),
+        lambda cnr_id: (
+            "https://github.com/yondonfu/ComfyUI-Torch-Compile"
+            if cnr_id == "comfyui-torch-compile"
+            else ""
+        ),
+    )
+    assert git["https://github.com/yondonfu/ComfyUI-Torch-Compile"]["hash"].startswith("28b36d2")
+    assert not any(note.startswith("comfyui-torch-compile") for note in notes)
+
+
+def test_init_reads_declared_models():
+    from comfystream.pipelines import init as init_module
+
+    ui = {
+        "nodes": [
+            {
+                "type": "CheckpointLoaderSimple",
+                "properties": {
+                    "cnr_id": "comfy-core",
+                    "models": [
+                        {
+                            "name": "sd_turbo.safetensors",
+                            "url": "https://huggingface.co/stabilityai/sd-turbo/resolve/main/sd_turbo.safetensors",
+                            "directory": "checkpoints",
+                        }
+                    ],
+                },
+                "widgets_values": ["sd_turbo.safetensors"],
+            }
+        ]
+    }
+    manifest, _, notes = init_module.draft(ui, {"1": {"class_type": "X", "inputs": {}}}, "a.b")
+    (model,) = manifest["models"]
+    assert model["paths"] == [{"path": "models/checkpoints/sd_turbo.safetensors"}]
+    assert model["hashes"][0]["hash"] == "TODO"
+    assert not any("sd_turbo" in note for note in notes)
+
+
+# --- Phase 3: engines -----------------------------------------------------------------
+
+
+def test_engine_outputs_are_keyed_by_arch_and_workflow(tmp_path):
+    manifest = load_manifest(REPO / "pipelines" / "streamdiffusion" / "sdxl-turbo")
+    ctx = _ctx(tmp_path, FakeRunner({}), cc="12.0")
+    (step,) = provision_module.engine_steps(manifest, ctx)
+    sha = manifest.workflow_sha()[:12]
+    assert (
+        step.detail
+        == f"models/ComfyStream--engines/sm120/.built/streamdiffusion.sdxl-turbo-{sha}.json"
+    )
+    assert step.command[1:5] == [
+        "-m",
+        "comfystream.pipelines.engines",
+        "streamdiffusion",
+        "--workflow",
+    ]
+    assert step.command[5] == str(manifest.workflow)
+    ctx.compute_capability = "8.9"
+    assert "/sm89/" in provision_module.engine_steps(manifest, ctx)[0].detail
+
+
+def test_unknown_engine_placeholders_are_rejected(tmp_path):
+    body = (MINIMAL % PAYLOAD_SHA).replace('"{output}"]', '"{gpu}"]')
+    with pytest.raises(ManifestError, match="placeholder"):
+        load_manifest(_manifest_dir(tmp_path, body))
+
+
+def test_streamdiffusion_builder_compiles_only_and_writes_marker(tmp_path):
+    from comfystream.pipelines import engines
+
+    built = {}
+
+    class Config:
+        def build_config(self, **inputs):
+            built["inputs"] = inputs
+            return ({"model_id": inputs["model_id"], "controlnets": [{"model_id": "cn"}]},)
+
+    pack = SimpleNamespace(NODE_CLASS_MAPPINGS={"ControlNetTRTConfig": Config})
+    calls = []
+    marker = tmp_path / "engines" / "sm86" / ".built" / "x.json"
+    workflow = (
+        REPO / "workflows" / "comfystream" / "sd-turbo-controlnet-streamdiffusion-trt-api.json"
+    )
+    record = engines.build_streamdiffusion(
+        workflow,
+        "52",
+        str(tmp_path / "engines"),
+        marker,
+        compute_capability=(8, 6),
+        load_pack=lambda workspace: pack,
+        create_wrapper=lambda config, **kw: calls.append(kw),
+    )
+    assert calls == [{"compile_engines_only": True}]
+    assert built["inputs"]["engine_dir"] == str(tmp_path / "engines" / "sm86")
+    assert built["inputs"]["style_image"] is None  # linked input
+    assert record["controlnets"] == ["cn"] and marker.exists()
+    with pytest.raises(ValueError, match="ControlNetTRTConfig"):
+        engines.config_inputs({"59": {"class_type": "Other", "inputs": {}}}, "59")
+
+
+def test_hf_models_go_to_the_pipelines_runtime_cache(tmp_path):
+    manifest = load_manifest(REPO / "pipelines" / "flux" / "flux-klein")
+    ctx = _ctx(tmp_path, FakeRunner({}))
+    assert provision_module.hf_cache_for(manifest, ctx) == Path("/workspace/flux-klein/models/hf")
+    body = (MINIMAL % PAYLOAD_SHA).replace(
+        "    cold_start_s: 12\n",
+        f"    cold_start_s: 12\n    env: {{HF_HUB_CACHE: {tmp_path / 'unmounted'}}}\n",
+    )
+    pipe = load_manifest(_manifest_dir(tmp_path, body))
+    hf_step = [step for step in provision_module.model_steps(pipe, ctx) if step.name == "snap"][0]
+    with pytest.raises(RuntimeError, match="mount"):
+        hf_step.action()
+
+
+def test_size_nodes_follow_the_pipeline_resolution():
+    from comfystream.realtime.comfy_backend import ComfyWorkflowBackend
+    from comfystream.realtime.spec import RealtimePipelineSpec
+
+    manifest = load_manifest(REPO / "pipelines" / "streamdiffusion" / "sdxl-turbo")
+    entry = manifest.realtime_entry()
+    options = {**entry["options"], "width": 768, "height": 768}
+    options.pop("engine_root")  # no GPU here to pick the sm<cc> engine directory
+    spec = RealtimePipelineSpec(
+        name="sdxl", app="x/sdxl", backend="comfy_workflow", port=9300, options=options
+    )
+    backend = ComfyWorkflowBackend(spec)
+    backend._load_workflow()
+    assert backend.workflow["52"]["inputs"]["width"] == 768
+    assert backend.workflow["52"]["inputs"]["height"] == 768
+    assert backend.defaults()["t_index_list"] == [16, 32]
+
+
+# --- Phase 4: production pipelines on manifests ----------------------------------------
+
+COMPARED = (
+    "app",
+    "backend",
+    "port",
+    "gpu",
+    "policy",
+    "capacity",
+    "model",
+    "cold_start_s",
+    "session_idle_timeout_s",
+    "price",
+    "currency",
+    "unit",
+    "presets",
+    "env",
+)
+
+
+def test_manifest_entries_resolve_like_the_inline_ones_they_replaced():
+    inline, inline_capacity = load_realtime_config(
+        REPO / "test" / "fixtures" / "realtime-inline-2026-12.yaml"
+    )
+    current, capacity = load_realtime_config(REPO / "configs" / "realtime.yaml")
+    by_name = {spec.name: spec for spec in current}
+    assert capacity == inline_capacity
+    for old in inline:
+        new = by_name[old.name]
+        for field in COMPARED:
+            assert getattr(new, field) == getattr(old, field), (old.name, field)
+        old_options = dict(old.options)
+        new_options = {
+            key: value
+            for key, value in new.options.items()
+            if key not in ("pipeline_id", "pipeline_revision", "size_nodes")
+        }
+        assert Path(new_options.pop("workflow")).name == Path(old_options.pop("workflow")).name
+        assert new_options == old_options, old.name
+        assert new.metadata() == old.metadata()
+
+
+def test_example_4090_5090_config_packs_by_card():
+    specs, capacity = load_realtime_config(REPO / "configs" / "realtime.4090-5090.example.yaml")
+    by_name = {spec.name: spec for spec in specs}
+    assert by_name["sdxl-turbo-768"].options["width"] == 768
+    assert by_name["sdxl-turbo-768"].options["pipeline_id"] == "streamdiffusion.sdxl-turbo"
+    manifests = provision_module.load_targets(
+        [str(REPO / "configs" / "realtime.4090-5090.example.yaml")]
+    )
+    gpus = [
+        fit_module.Gpu(0, "GPU-5090", "NVIDIA GeForce RTX 5090", 32607, (12, 0)),
+        fit_module.Gpu(1, "GPU-4090", "NVIDIA GeForce RTX 4090", 24564, (8, 9)),
+    ]
+    result = fit_module.report(manifests, gpus, headroom_mb=1024)
+    by_uuid = {gpu["uuid"]: gpu for gpu in result["gpus"]}
+    # Every manifest fits both cards; the 5090 holds two at once, the 4090 one.
+    assert set(by_uuid["GPU-5090"]["fits"]) == {m.id for m in manifests}
+    assert result["suggested_capacity"]["gpus"] == {"GPU-5090": 2, "GPU-4090": 1}

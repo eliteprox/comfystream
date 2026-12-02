@@ -16,7 +16,7 @@ import numpy as np
 import torch
 
 from comfystream.pipeline import Pipeline
-from comfystream.realtime.params import ParamError
+from comfystream.realtime.params import ParamError, schema_for, spec_params
 from comfystream.realtime.spec import RealtimePipelineSpec
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -63,6 +63,13 @@ class ComfyWorkflowBackend:
         if unknown:
             raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
         self.max_t_index: int | None = None
+        self.size_nodes = [str(node) for node in options.get("size_nodes", [])]
+        names, extra = spec_params(options)
+        self.list_params = {
+            name
+            for name, param in schema_for(spec.backend, names or self.param_names, extra).items()
+            if param.kind is list
+        }
         self.blacklist_custom_nodes = list(
             options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
         )
@@ -98,7 +105,9 @@ class ComfyWorkflowBackend:
         for key, value in self.params.items():
             if key in self.controlnet_params:
                 scales[str(self.controlnet_params[key])] = float(value)
-            elif key == "t_index_list":
+            elif isinstance(value, list):
+                # List params (t_index_list, pipeline-defined lists) reach the
+                # node as the comma-separated STRING input it parses.
                 out[key] = ",".join(str(int(item)) for item in value)
             else:
                 out[key] = value
@@ -128,7 +137,7 @@ class ComfyWorkflowBackend:
                 continue
             elif key in TEXT_PARAMS:
                 defaults[key] = str(inputs[key])
-            elif key == "t_index_list":
+            elif key in self.list_params:
                 defaults[key] = [int(item) for item in str(inputs[key]).split(",") if item.strip()]
             else:
                 defaults[key] = inputs[key]
@@ -153,6 +162,14 @@ class ComfyWorkflowBackend:
             for node in workflow.values():
                 if "engine_dir" in node.get("inputs", {}):
                     node["inputs"]["engine_dir"] = engine_dir
+        # Nodes that own the generation size (e.g. StreamDiffusion's config node)
+        # follow the pipeline's width/height, so one workflow serves several
+        # resolutions; StreamDiffusion's dynamic engines cover 384-1024 px.
+        for node_id in self.size_nodes:
+            if node_id not in workflow:
+                raise ValueError(f"{self.workflow_path.name}: size node {node_id} not found")
+            workflow[node_id]["inputs"]["width"] = self.width
+            workflow[node_id]["inputs"]["height"] = self.height
         self.workflow = workflow
         steps = [
             int(node["inputs"]["num_inference_steps"])

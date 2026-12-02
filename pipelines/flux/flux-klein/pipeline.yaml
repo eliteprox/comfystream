@@ -1,0 +1,43 @@
+# FLUX.2 Klein 4B feedback loop (FluxKleinStream). The node ships in the
+# stream-pack Python package comfystream pins, not in a ComfyUI node pack, so
+# there is no snapshot. Weights live in their own HF cache (see realtime.env).
+id: flux.flux-klein
+version: 1
+kind: realtime
+description: FLUX.2 Klein 4B camera restyle with prompt/camera feedback blend
+workflow: ../../../workflows/comfystream/flux-klein-api.json
+models:
+  - model: flux2-klein-4b
+    type: diffusers
+    hf:
+      repo: black-forest-labs/FLUX.2-klein-4B
+      revision: "e7b7dc27f91deacad38e78976d1f2b499d76a294"
+x-comfystream:
+  # diffusers >= 0.39 (Flux2KleinPipeline).
+  env_group: flux
+  requirements:
+    # ~16.5 GB measured on the 3090 Ti at 384x384.
+    min_vram_mb: 17000
+    min_compute_capability: "8.6"
+  realtime:
+    backend: comfy_workflow
+    model: black-forest-labs/FLUX.2-klein-4B
+    cold_start_s: 20
+    env:
+      HF_HUB_CACHE: /workspace/flux-klein/models/hf
+      HF_HUB_OFFLINE: "1"
+    presets:
+      neon-stage:
+        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
+        input_blend: 0.4
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+        input_blend: 0.6
+      cosmic:
+        prompt: a cosmic nebula, swirling galaxies, shimmering stars, deep space colors
+        input_blend: 0.3
+    options:
+      prompt_nodes: ["2"]
+      params: [prompt, seed, input_blend]
+      width: 384
+      height: 384
