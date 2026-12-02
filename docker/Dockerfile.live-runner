@@ -87,6 +87,8 @@ COPY src/comfystream/modalities.py /workspace/comfystream/src/comfystream/modali
 COPY src/comfystream/capabilities /workspace/comfystream/src/comfystream/capabilities
 COPY src/comfystream/client.py /workspace/comfystream/src/comfystream/client.py
 COPY src/comfystream/realtime /workspace/comfystream/src/comfystream/realtime
+COPY src/comfystream/pipelines /workspace/comfystream/src/comfystream/pipelines
+COPY pipelines /workspace/comfystream/pipelines
 COPY configs/fal /workspace/comfystream/configs/fal
 COPY configs/realtime.yaml /workspace/comfystream/configs/realtime.yaml
 COPY workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json /workspace/comfystream/workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json

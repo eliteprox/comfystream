@@ -244,6 +244,36 @@ def test_spawn_pins_gpu_env_and_interpreter(tmp_path):
     assert "COMFYSTREAM_TEST_ENV" not in os.environ
 
 
+def test_spawn_uses_the_pipeline_interpreter(tmp_path):
+    import multiprocessing.spawn
+    import venv
+
+    env_dir = tmp_path / "env-group"
+    venv.create(env_dir, system_site_packages=True, with_pip=False, symlinks=True)
+    python = str(env_dir / "bin" / "python")
+    path = _write(
+        tmp_path,
+        f"""
+        pipelines:
+          isolated:
+            app: x/isolated
+            backend: flux_klein
+            port: 9102
+            python: {python}
+        """,
+    )
+    (spec,) = load_realtime_specs(path)
+    before = multiprocessing.spawn.get_executable()
+    supervisor = RealtimeSupervisor([spec], orchestrator="", orch_secret="", serve_fn=report_env)
+    try:
+        result = supervisor._spawn(spec).result(timeout=60)
+    finally:
+        supervisor._discard(spec.name)
+    assert result.split("|")[2] == python
+    # The process-global spawn executable is restored for the next pipeline.
+    assert multiprocessing.spawn.get_executable() == before
+
+
 def _worker(monkeypatch, tmp_path, policy: str, extra: str = "") -> PipelineWorker:
     monkeypatch.setitem(spec_module.BACKENDS, "flux_klein", f"{__name__}:FakeBackend")
     path = _write(
@@ -918,7 +948,11 @@ def test_repo_config_stages_the_controlnet_pipeline_beside_sd_turbo():
     staged, live = by_name["sd-turbo-controlnet"], by_name["sd-turbo"]
     # The client's live pipeline keeps its workflow until the staged one is signed off.
     assert live.options["workflow"].endswith("sd-turbo-streamdiffusion-trt-api.json")
-    assert staged.options["workflow"] == SD_TURBO_CN_WORKFLOW
+    # The staged entry takes its workflow, params and presets from its manifest.
+    assert staged.options["workflow"] == str(REPO / SD_TURBO_CN_WORKFLOW)
+    assert staged.options["pipeline_id"] == "streamdiffusion.sd-turbo-controlnet"
+    assert staged.options["pipeline_revision"].startswith("sha256:")
+    assert staged.model == "stabilityai/sd-turbo" and staged.cold_start_s == 45
     assert staged.gpu == live.gpu and staged.policy == "cold"
     assert staged.port not in {spec.port for spec in specs if spec is not staged}
     assert staged.presets["classic"]["t_index_list"] == [8, 16]

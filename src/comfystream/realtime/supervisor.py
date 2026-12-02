@@ -31,6 +31,7 @@ import time
 from concurrent.futures import Future, ProcessPoolExecutor
 from contextlib import contextmanager, suppress
 from multiprocessing import get_context
+from multiprocessing import spawn as mp_spawn
 from typing import Any, Callable, Iterator
 
 import aiohttp
@@ -73,18 +74,24 @@ def _init_worker(gpu: str) -> None:
 
 
 @contextmanager
-def _spawn_overrides(env: dict[str, str]) -> Iterator[None]:
-    """Apply ``env`` to processes spawned inside this block.
+def _spawn_overrides(env: dict[str, str], python: str = "") -> Iterator[None]:
+    """Apply ``env`` and the ``python`` interpreter to processes spawned in this block.
 
-    Every pipeline uses this interpreter. ProcessPoolExecutor.submit starts its
-    worker before returning, and the child reads huggingface_hub env before the
-    pool initializer runs.
+    ProcessPoolExecutor.submit starts its worker before returning, and the child
+    reads huggingface_hub env before the pool initializer runs. The spawn
+    executable is process-global in multiprocessing, so it is set only for the
+    duration of the block and restored afterwards.
     """
     previous_env = {key: os.environ.get(key) for key in env}
+    previous_python = mp_spawn.get_executable()
     os.environ.update(env)
+    if python:
+        mp_spawn.set_executable(python)
     try:
         yield
     finally:
+        if python:
+            mp_spawn.set_executable(previous_python)
         for key, value in previous_env.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -171,7 +178,7 @@ class RealtimeSupervisor:
             initargs=(spec.gpu,),
         )
         self._executors[spec.name] = executor
-        with _spawn_overrides(spec.env):
+        with _spawn_overrides(spec.env, spec.python):
             return executor.submit(self._serve_fn, self.worker_config(spec, preload, status))
 
     def _discard(self, name: str, wait: bool = False) -> None:

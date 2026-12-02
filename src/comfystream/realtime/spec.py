@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import asdict, dataclass, field
 from importlib.metadata import PackageNotFoundError, version
@@ -248,6 +249,41 @@ def _parse_fallbacks(name: str, raw: Any) -> dict[str, str]:
     return fallbacks
 
 
+# Operator fields a realtime.yaml entry keeps when it references a manifest.
+MERGED_MAPPINGS = ("options", "env", "presets")
+
+
+def _resolve_pipeline(name: str, raw: Any, base: Path) -> Any:
+    """Expand ``pipeline: <manifest>`` into the manifest's realtime defaults.
+
+    The manifest owns what the pipeline is (workflow, model, params, presets);
+    the entry keeps where and how it runs (app, port, gpu, policy, capacity,
+    price). Entry values win; options, env and presets merge key by key.
+    """
+    if not isinstance(raw, dict) or "pipeline" not in raw:
+        return raw
+    from comfystream.pipelines.manifest import ManifestError, load_manifest
+
+    entry = dict(raw)
+    reference = Path(str(entry.pop("pipeline")))
+    try:
+        manifest = load_manifest(reference if reference.is_absolute() else base / reference)
+        merged = manifest.realtime_entry()
+    except ManifestError as exc:
+        raise RealtimeSpecError(f"{name}: {exc}") from exc
+    for key in MERGED_MAPPINGS:
+        if key in entry and not isinstance(entry[key], dict):
+            raise RealtimeSpecError(f"{name}: {key} must be a mapping")
+        merged[key] = {**(merged.get(key) or {}), **(entry.pop(key, None) or {})}
+    merged.update(entry)
+    if not merged.get("python") and manifest.env_group:
+        env_root = os.environ.get("COMFYSTREAM_ENV_ROOT", "")
+        interpreter = Path(env_root) / manifest.env_group / "bin" / "python"
+        if env_root and interpreter.exists():
+            merged["python"] = str(interpreter)
+    return merged
+
+
 def load_realtime_config(path: str | Path) -> tuple[list[RealtimePipelineSpec], WarmCapacity]:
     """Load pipeline specs and the operator capacity policy from one file."""
     document = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -256,7 +292,11 @@ def load_realtime_config(path: str | Path) -> tuple[list[RealtimePipelineSpec], 
     pipelines = document.get("pipelines")
     if not isinstance(pipelines, dict) or not pipelines:
         raise RealtimeSpecError(f"{path}: expected a non-empty 'pipelines' mapping")
-    specs = [_parse_spec(str(name), raw) for name, raw in pipelines.items()]
+    base = Path(path).resolve().parent
+    specs = [
+        _parse_spec(str(name), _resolve_pipeline(str(name), raw, base))
+        for name, raw in pipelines.items()
+    ]
     ports = [spec.port for spec in specs]
     if len(set(ports)) != len(ports):
         raise RealtimeSpecError(f"{path}: pipeline ports must be unique")

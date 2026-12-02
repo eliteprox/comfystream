@@ -1,0 +1,16 @@
+# ComfyUI-Manager snapshot (the format `cm-cli save-snapshot` / `comfy node
+# save-snapshot` writes). Restore with `comfy node restore-snapshot` or
+# `cm-cli restore-snapshot`. comfystream's own nodes (LoadTensor, SaveTensor)
+# come from the comfystream package, not from a node pack.
+comfyui: 30c259cac8c08ff8d015f9aff3151cb525c9b702
+git_custom_nodes:
+  https://github.com/muxionlabs/ComfyUI-StreamDiffusion:
+    hash: 13e44c2bc2b79546f03c666b40541d1005d3c268
+    disabled: false
+  # Only its export_trt.py is used, to build the depth_tensorrt engine.
+  https://github.com/yuvraj108c/ComfyUI-Depth-Anything-Tensorrt:
+    hash: 108333c87cb81430a9e93652be2020bf0fa361de
+    disabled: false
+cnr_custom_nodes: {}
+file_custom_nodes: []
+pips: {}
