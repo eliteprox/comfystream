@@ -668,3 +668,55 @@ def test_example_4090_5090_config_packs_by_card():
     # Every manifest fits both cards; the 5090 holds two at once, the 4090 one.
     assert set(by_uuid["GPU-5090"]["fits"]) == {m.id for m in manifests}
     assert result["suggested_capacity"]["gpus"] == {"GPU-5090": 2, "GPU-4090": 1}
+
+
+def test_repo_manifests_match_the_published_json_schema():
+    import json
+
+    import jsonschema
+    import yaml
+
+    schema = json.loads((REPO / "contracts" / "pipeline-manifest.schema.json").read_text())
+    jsonschema.Draft202012Validator.check_schema(schema)
+    validator = jsonschema.Draft202012Validator(schema)
+    manifests = sorted(
+        path for path in (REPO / "pipelines").rglob("pipeline.yaml") if "drafts" not in path.parts
+    )
+    assert len(manifests) >= 4
+    for path in manifests:
+        errors = [e.message for e in validator.iter_errors(yaml.safe_load(path.read_text()))]
+        assert errors == [], path
+        load_manifest(path)  # and the loader agrees
+    bad = yaml.safe_load((SD_CN / "pipeline.yaml").read_text())
+    bad["models"][0]["hf"]["revision"] = "main"
+    assert list(validator.iter_errors(bad))
+
+
+def test_index_lists_every_published_manifest():
+    from comfystream.pipelines import index
+
+    catalogue = index.entries([REPO / "pipelines"], REPO)
+    by_id = {entry["id"]: entry for entry in catalogue}
+    assert set(by_id) == {
+        "flux.flux-klein",
+        "streamdiffusion.sd-turbo",
+        "streamdiffusion.sd-turbo-controlnet",
+        "streamdiffusion.sdxl-turbo",
+    }  # drafts/ excluded
+    cn = by_id["streamdiffusion.sd-turbo-controlnet"]
+    assert cn["path"] == "pipelines/streamdiffusion/sd-turbo-controlnet"
+    assert cn["revision"] == load_manifest(SD_CN).revision()
+    assert "thibaud/controlnet-sd21-depth-diffusers" in cn["models"]
+    assert cn["requirements"]["min_compute_capability"] == "8.6"
+
+
+def test_committed_index_is_current():
+    import yaml
+
+    from comfystream.pipelines import index
+
+    committed = yaml.safe_load((REPO / "pipelines" / "index.yaml").read_text())
+    assert committed["pipelines"] == index.entries([REPO / "pipelines"], REPO), (
+        "regenerate: python -m comfystream.pipelines.index pipelines --source <repo@ref> "
+        "> pipelines/index.yaml"
+    )

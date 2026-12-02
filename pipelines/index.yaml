@@ -1,0 +1,117 @@
+version: 1
+source: eliteprox/comfystream@feat/pipelines-phase-1-4
+pipelines:
+- id: flux.flux-klein
+  kind: realtime
+  description: FLUX.2 Klein 4B camera restyle with prompt/camera feedback blend
+  path: pipelines/flux/flux-klein
+  revision: sha256:39cbf22c2211c319d3ce975a92e3af8869a6627d5c895320acf2731ad3e3ba7b
+  backend: comfy_workflow
+  model: black-forest-labs/FLUX.2-klein-4B
+  env_group: flux
+  node_packs: {}
+  models:
+  - black-forest-labs/FLUX.2-klein-4B
+  engines: []
+  requirements:
+    min_vram_mb: 17000
+    min_compute_capability: '8.6'
+  params:
+  - prompt
+  - seed
+  - input_blend
+  presets:
+  - cosmic
+  - neon-stage
+  - watercolor
+- id: streamdiffusion.sd-turbo
+  kind: realtime
+  description: SD-Turbo light restyle (prompt only)
+  path: pipelines/streamdiffusion/sd-turbo
+  revision: sha256:78790aff54cc55d54954317c600ca1f8f6eebd5604325da3163635374c9d1258
+  backend: comfy_workflow
+  model: stabilityai/sd-turbo
+  env_group: streamdiffusion
+  node_packs:
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+  models:
+  - stabilityai/sd-turbo
+  - madebyollin/taesd
+  engines:
+  - streamdiffusion
+  requirements:
+    min_vram_mb: 5000
+    min_compute_capability: '8.6'
+  params: []
+  presets:
+  - anime
+  - neon-stage
+  - watercolor
+- id: streamdiffusion.sd-turbo-controlnet
+  kind: realtime
+  description: SD-Turbo restyle with live depth / soft-edge / color ControlNets
+  path: pipelines/streamdiffusion/sd-turbo-controlnet
+  revision: sha256:7aa30d8236295ab0a029e0e31232f6a1ba9754bdf02001ec5c67ad22b962b181
+  backend: comfy_workflow
+  model: stabilityai/sd-turbo
+  env_group: streamdiffusion
+  node_packs:
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+    https://github.com/yuvraj108c/ComfyUI-Depth-Anything-Tensorrt: 108333c87cb81430a9e93652be2020bf0fa361de
+  models:
+  - stabilityai/sd-turbo
+  - madebyollin/taesd
+  - thibaud/controlnet-sd21-depth-diffusers
+  - thibaud/controlnet-sd21-hed-diffusers
+  - thibaud/controlnet-sd21-color-diffusers
+  - https://huggingface.co/yuvraj108c/Depth-Anything-2-Onnx/resolve/4bae4e2a0b039cec4439376322c05e1531802c2f/depth_anything_v2_vitb.onnx
+  engines:
+  - depth-anything
+  - streamdiffusion
+  requirements:
+    min_vram_mb: 10000
+    min_compute_capability: '8.6'
+  params:
+  - prompt
+  - negative_prompt
+  - t_index_list
+  - guidance_scale
+  - delta
+  - depth_scale
+  - soft_edge_scale
+  - color_scale
+  - prompt_transition_s
+  presets:
+  - anime
+  - classic
+  - neon-stage
+  - watercolor
+- id: streamdiffusion.sdxl-turbo
+  kind: realtime
+  description: SDXL-Turbo restyle at 512x512 (dynamic engines serve 384-1024)
+  path: pipelines/streamdiffusion/sdxl-turbo
+  revision: sha256:68e62fa9bf08b73050eeb1b9b7469f87d51634c0d7cbb21f3005f8f2c794260f
+  backend: comfy_workflow
+  model: stabilityai/sdxl-turbo
+  env_group: streamdiffusion
+  node_packs:
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+  models:
+  - stabilityai/sdxl-turbo
+  - madebyollin/taesdxl
+  engines:
+  - streamdiffusion
+  requirements:
+    min_vram_mb: 14000
+    min_compute_capability: '8.6'
+  params:
+  - prompt
+  - negative_prompt
+  - t_index_list
+  - guidance_scale
+  - delta
+  - prompt_transition_s
+  presets:
+  - cinematic
+  - neon-stage
+  - watercolor

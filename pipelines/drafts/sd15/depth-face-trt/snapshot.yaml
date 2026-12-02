@@ -1,0 +1,14 @@
+comfyui: TODO
+git_custom_nodes:
+  https://github.com/yondonfu/ComfyUI-Torch-Compile:
+    hash: 28b36d2569b39c303b2d9b0e5540ec5d628164af
+    disabled: false
+  https://github.com/livepeer/ComfyUI-Stream-Pack:
+    hash: 33d26c480871a69676e2dc60e6c097971f0b828e
+    disabled: false
+  https://github.com/ryanontheinside/ComfyUI_TensorRT:
+    hash: cb1e540e5e5e35ec335cce1ba3dee38895217698
+    disabled: false
+cnr_custom_nodes: {}
+file_custom_nodes: []
+pips: {}

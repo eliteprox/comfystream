@@ -1,0 +1,30 @@
+# Draft from comfystream.pipelines.init: replace every TODO before provisioning.
+# TODO: depth-anything-tensorrt@ede57ba
+# TODO: model control_v11f1p_sd15_depth_fp16.safetensors: add a url or hf entry (from widget values)
+# TODO: model control_v2p_sd15_mediapipe_face.safetensors: add a url or hf entry (from widget values)
+# TODO: model depth_anything_vitl14-fp16.engine: add a url or hf entry (from widget values)
+# TODO: model CLIPText/model.fp16.safetensors: add a url or hf entry (from widget values)
+# TODO: model static-dreamshaper8_SD15_$stat-b-1-h-512-w-512_00001_.engine: add a url or hf entry (from widget values)
+# TODO: no properties.models in the workflow; models list is empty
+id: sd15.depth-face-trt
+version: 1
+kind: realtime
+description: TODO
+workflow: workflow-api.json
+snapshot: snapshot.yaml
+models: []
+x-comfystream:
+  env_group: TODO
+  requirements:
+    min_vram_mb: 0
+    min_compute_capability: '8.6'
+  engines: []
+  realtime:
+    backend: comfy_workflow
+    model: TODO
+    cold_start_s: 30
+    options:
+      prompt_nodes: []
+      width: 512
+      height: 512
+    presets: {}
