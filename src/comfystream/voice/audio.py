@@ -1,11 +1,18 @@
-"""WebRTC audio plumbing: inbound resampling and the paced outbound speech track."""
+"""Audio plumbing for both transports.
+
+WebRTC: inbound frame resampling and the paced outbound speech track.
+WebSocket: base64 PCM16 codecs, a streaming resampler, and a playback clock that
+estimates what the caller is still playing (the caller owns playback there).
+"""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import time
 from fractions import Fraction
-from typing import Callable
+from typing import Any, Callable, Protocol
 
 import av
 import numpy as np
@@ -16,6 +23,95 @@ from comfystream.voice.engines import OUTPUT_RATE, STT_RATE
 FRAME_SAMPLES = OUTPUT_RATE // 50  # 20 ms
 FRAME_S = FRAME_SAMPLES / OUTPUT_RATE
 TIME_BASE = Fraction(1, OUTPUT_RATE)
+# OpenAI Realtime "pcm16" on the WebSocket transport: 24 kHz mono, little-endian.
+WIRE_RATE = 24000
+DELTA_SAMPLES = WIRE_RATE // 5  # 200 ms of audio per response.audio.delta
+
+
+class AudioOutput(Protocol):
+    """Where the agent's synthesized speech (48 kHz int16) goes."""
+
+    @property
+    def playing(self) -> bool: ...
+
+    @property
+    def queued_ms(self) -> int: ...
+
+    def push(self, pcm48k: np.ndarray) -> None: ...
+
+    def clear(self) -> bool: ...
+
+    def stop(self) -> None: ...
+
+
+def decode_pcm16(audio: Any) -> np.ndarray:
+    """Base64 little-endian PCM16 -> int16 samples. Raises ValueError."""
+    if not isinstance(audio, str) or not audio:
+        raise ValueError("audio must be a non-empty base64 string")
+    try:
+        data = base64.b64decode(audio, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("audio is not valid base64") from exc
+    if len(data) % 2:
+        raise ValueError("pcm16 audio must have an even number of bytes")
+    return np.frombuffer(data, dtype="<i2").astype(np.int16)
+
+
+def encode_pcm16(samples: np.ndarray) -> str:
+    return base64.b64encode(samples.astype("<i2", copy=False).tobytes()).decode("ascii")
+
+
+class PcmResampler:
+    """Streaming int16 mono resampler. Keeps filter state across chunks, so
+    20 ms appends resample without a click at every boundary."""
+
+    def __init__(self, source_rate: int, target_rate: int) -> None:
+        self._source_rate = source_rate
+        self._resampler = (
+            None
+            if source_rate == target_rate
+            else av.AudioResampler(format="s16", layout="mono", rate=target_rate)
+        )
+
+    def __call__(self, samples: np.ndarray) -> np.ndarray:
+        if self._resampler is None or samples.size == 0:
+            return samples
+        frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
+        frame.sample_rate = self._source_rate
+        out = [f.to_ndarray().reshape(-1) for f in self._resampler.resample(frame)]
+        return np.concatenate(out).astype(np.int16) if out else np.zeros(0, dtype=np.int16)
+
+
+class PlaybackClock:
+    """WebSocket audio out keeps no samples: the caller plays what it is sent.
+
+    This only estimates whether the caller is still playing, from how much audio
+    went out and when, so server VAD can count a barge-in during speech.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._end = 0.0
+
+    @property
+    def playing(self) -> bool:
+        return self._clock() < self._end
+
+    @property
+    def queued_ms(self) -> int:
+        return max(0, round((self._end - self._clock()) * 1000))
+
+    def push(self, pcm48k: np.ndarray) -> None:
+        if pcm48k.size:
+            self._end = max(self._end, self._clock()) + pcm48k.size / OUTPUT_RATE
+
+    def clear(self) -> bool:
+        was_playing = self.playing
+        self._end = 0.0
+        return was_playing
+
+    def stop(self) -> None:
+        self._end = 0.0
 
 
 class InboundResampler:

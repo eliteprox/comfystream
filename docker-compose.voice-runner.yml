@@ -78,6 +78,8 @@ services:
       - VOICE_TTS_DEVICE=${VOICE_TTS_DEVICE:-cpu}
       - VOICE_ICE_SERVERS=${VOICE_ICE_SERVERS:-stun:stun.l.google.com:19302}
       - VOICE_CORS_ORIGIN=${VOICE_CORS_ORIGIN:-*}
+      - VOICE_STOP_SESSION_ON_HANGUP=${VOICE_STOP_SESSION_ON_HANGUP:-1}
+      - VOICE_CONTROL_ORIGINS=${VOICE_CONTROL_ORIGINS:-}
     volumes:
       # Whisper weights download once into the shared models volume.
       - ${COMFYSTREAM_MODELS_DIR:-/livepeer/ai/data/models}/voice-hf:/workspace/models/hf

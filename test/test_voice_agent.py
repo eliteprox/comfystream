@@ -1,4 +1,5 @@
 import asyncio
+import base64
 
 import numpy as np
 import pytest
@@ -9,8 +10,10 @@ from comfystream.voice.agent import (
     SessionConfig,
     apply_session_update,
     chat_messages,
+    heard_prefix,
     split_sentences,
 )
+from comfystream.voice.audio import PlaybackClock, decode_pcm16, encode_pcm16
 from comfystream.voice.engines import LlmDelta, ToolCall, resample_to_output
 from comfystream.voice.vad import ServerVad, TurnDetection, window_level
 
@@ -73,7 +76,7 @@ class ScriptedLLM:
             yield delta
 
 
-def make_session(stt, llm, tts=None, config=None):
+def make_session(stt, llm, tts=None, config=None, transport="webrtc"):
     events = []
     session = RealtimeAgentSession(
         session_id="sess-1",
@@ -82,8 +85,20 @@ def make_session(stt, llm, tts=None, config=None):
         llm=llm,
         tts=tts or FakeTTS(),
         send=events.append,
+        transport=transport,
     )
     return session, events
+
+
+WIRE_RATE = 24000
+
+
+def wire_turn() -> np.ndarray:
+    """One spoken turn as a WebSocket caller sends it: 24 kHz PCM16."""
+    t = np.arange(int(WIRE_RATE * 0.8)) / WIRE_RATE
+    speech = (np.sin(2 * np.pi * 220 * t) * 0.3 * 32767).astype(np.int16)
+    quiet = np.zeros(int(WIRE_RATE * 0.3), dtype=np.int16)
+    return np.concatenate([quiet, speech, np.zeros(WIRE_RATE, dtype=np.int16)])
 
 
 def types(events):
@@ -308,5 +323,202 @@ def test_llm_failure_reports_failed_response():
         done = [e for e in events if e["type"] == "response.done"][0]["response"]
         assert done["status"] == "failed"
         assert any(e["type"] == "error" and e["error"]["code"] == "generation_failed" for e in events)
+
+    asyncio.run(run())
+
+
+def test_websocket_append_turn_streams_audio_deltas():
+    async def run():
+        llm = ScriptedLLM([[LlmDelta(text="Hello there. How are you?")]])
+        stt = FakeSTT(["hi over the socket"])
+        session, events = make_session(stt, llm, transport="websocket")
+        session.start()
+        audio = wire_turn()
+        for start in range(0, audio.size, 480):  # 20 ms appends, as callers send them
+            await session.handle_event({"type": "input_audio_buffer.append", "audio": encode_pcm16(audio[start : start + 480])})
+        await settle(session)
+        names = types(events)
+        assert "input_audio_buffer.speech_started" in names and "input_audio_buffer.committed" in names
+        # 2.1 s at 24 kHz in, resampled to 16 kHz; the VAD trims trailing silence.
+        assert len(stt.calls) == 1 and 12000 < stt.calls[0] < 33600
+        done = [e for e in events if e["type"] == "response.done"][0]["response"]
+        assert done["status"] == "completed"
+        message = done["output"][0]
+        deltas = [e for e in events if e["type"] == "response.audio.delta"]
+        assert len(deltas) == 2  # one 100 ms TTS chunk per sentence
+        assert {d["item_id"] for d in deltas} == {message["id"]}
+        assert {d["response_id"] for d in deltas} == {done["id"]}
+        samples = np.concatenate([decode_pcm16(d["delta"]) for d in deltas])
+        assert abs(samples.size - 4800) <= 32  # 200 ms at 24 kHz
+        assert np.abs(samples).max() > 500
+        assert names.index("response.audio.delta") < names.index("response.audio.done")
+        assert not any(name.startswith("output_audio_buffer.") for name in names)
+        assert session.describe()["transport"] == "websocket"
+
+    asyncio.run(run())
+
+
+def test_websocket_rejects_bad_audio_and_webrtc_only_events():
+    async def run():
+        session, events = make_session(FakeSTT([]), ScriptedLLM([]), transport="websocket")
+        await session.handle_event({"type": "input_audio_buffer.append", "audio": "not base64!"})
+        await session.handle_event({"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x01\x02\x03").decode()})
+        await session.handle_event({"type": "input_audio_buffer.append"})
+        await session.handle_event({"type": "output_audio_buffer.clear"})
+        await session.handle_event({"type": "session.update", "session": {"input_audio_format": "g711_ulaw"}})
+        errors = [e["error"] for e in events if e["type"] == "error"]
+        assert [(e["code"], e["param"]) for e in errors] == [
+            ("invalid_value", "audio"),
+            ("invalid_value", "audio"),
+            ("invalid_value", "audio"),
+            ("unsupported", None),
+            ("invalid_value", "input_audio_format"),
+        ]
+        with pytest.raises(AttributeError):
+            session.track
+
+        webrtc, webrtc_events = make_session(FakeSTT([]), ScriptedLLM([]))
+        await webrtc.handle_event({"type": "input_audio_buffer.append", "audio": encode_pcm16(np.zeros(480, dtype=np.int16))})
+        assert [e["error"]["code"] for e in webrtc_events if e["type"] == "error"] == ["unsupported"]
+        with pytest.raises(ValueError):
+            make_session(FakeSTT([]), ScriptedLLM([]), transport="carrier-pigeon")
+
+    asyncio.run(run())
+
+
+def test_truncate_cuts_transcript_to_heard_audio():
+    async def run():
+        llm = ScriptedLLM([[LlmDelta(text="One two three. Four five six.")], [LlmDelta(text="Sure.")]])
+        session, events = make_session(FakeSTT([]), llm, transport="websocket")
+        await session.handle_event(
+            {"type": "conversation.item.create", "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "count"}]}}
+        )
+        await session.handle_event({"type": "response.create"})
+        await settle(session)
+        user, reply = session.items
+        # A playhead a little past the 200 ms sent (rounding) means "heard it all".
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": reply["id"], "content_index": 0, "audio_end_ms": 215})
+        assert reply["content"][0]["transcript"] == "One two three. Four five six."
+        # The caller heard the first 100 ms.
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": reply["id"], "content_index": 0, "audio_end_ms": 100})
+        assert reply["content"][0]["transcript"] == "One two three."
+        truncated = [e for e in events if e["type"] == "conversation.item.truncated"]
+        assert [e["audio_end_ms"] for e in truncated] == [200, 100]
+        assert truncated[1]["item_id"] == reply["id"]
+
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": reply["id"], "audio_end_ms": 400})
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": user["id"], "audio_end_ms": 0})
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": reply["id"], "audio_end_ms": -1})
+        errors = [e["error"] for e in events if e["type"] == "error"]
+        assert [(e["code"], e["param"]) for e in errors] == [
+            ("invalid_value", "audio_end_ms"),
+            ("invalid_value", "item_id"),
+            ("invalid_value", "audio_end_ms"),
+        ]
+
+        await session.handle_event({"type": "response.create"})
+        await settle(session)
+        assert llm.requests[1]["messages"][-1] == {"role": "assistant", "content": "One two three."}
+
+    asyncio.run(run())
+
+
+def test_heard_prefix_and_playback_clock():
+    assert heard_prefix("One. Two.", 0.5) == "One."
+    assert heard_prefix("One. Two.", 1.0) == "One. Two."
+    assert heard_prefix("One. Two.", 0.0) == ""
+    assert heard_prefix("abcdef ghi", 0.3) == ""
+    assert heard_prefix("one two three four", 0.6) == "one two"
+
+    now = [100.0]
+    clock = PlaybackClock(clock=lambda: now[0])
+    clock.push(np.zeros(48000, dtype=np.int16))  # 1 s of speech sent
+    assert clock.playing and clock.queued_ms == 1000
+    now[0] += 0.4
+    clock.push(np.zeros(24000, dtype=np.int16))  # queued behind the first second
+    assert clock.queued_ms == 1100
+    now[0] += 1.2
+    assert not clock.playing
+    clock.push(np.zeros(4800, dtype=np.int16))
+    assert clock.clear() and not clock.playing
+
+
+class GatedTTS(FakeTTS):
+    """Synthesis waits on a gate the test opens, to line up the barge-in race."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = asyncio.Event()
+        self.waiting = asyncio.Event()
+
+    async def synthesize(self, text, voice, speed=1.0):
+        self.waiting.set()
+        await self.gate.wait()
+        return await super().synthesize(text, voice, speed)
+
+
+class StallingLLM:
+    """Streams its text, then stays mid-generation until cancelled."""
+
+    name = "stalling-llm"
+
+    def __init__(self, texts):
+        self.texts = texts
+        self.stalled = asyncio.Event()
+
+    async def stream(self, messages, *, tools, tool_choice, temperature, max_tokens):
+        for text in self.texts:
+            yield LlmDelta(text=text)
+        self.stalled.set()
+        await asyncio.Event().wait()
+
+
+@pytest.mark.parametrize("transport", ["webrtc", "websocket"])
+def test_cancel_drops_speech_that_finishes_synthesizing_after_it(transport):
+    async def run():
+        # Three sentences wait behind the gated TTS while the LLM is still
+        # "generating". Opening the gate in the same step as the cancel queues
+        # the speaker's wake-up ahead of its cancellation: the old race.
+        llm = StallingLLM(["One. ", "Two. ", "Three. "])
+        tts = GatedTTS()
+        session, events = make_session(FakeSTT([]), llm, tts, transport=transport)
+        await session.handle_event({"type": "response.create"})
+        await asyncio.wait_for(llm.stalled.wait(), 5)
+        await asyncio.wait_for(tts.waiting.wait(), 5)
+        cut = len(events)
+        tts.gate.set()
+        await session.handle_event({"type": "response.cancel"})
+        await settle(session)
+        assert [e["response"]["status"] for e in events if e["type"] == "response.done"] == ["cancelled"]
+        assert "response.audio.delta" not in types(events[cut:])
+        assert session.output.queued_ms == 0
+        assert all(not spoken for spoken in session._spoken.values())
+
+    asyncio.run(run())
+
+
+def test_truncate_ignores_text_the_llm_streamed_ahead_of_tts():
+    async def run():
+        sentences = ["Alpha alpha.", "Bravo bravo bravo bravo.", "Charlie charlie.", "Delta delta.", "Echo echo.", "Foxtrot."]
+        llm = ScriptedLLM([[LlmDelta(text=s + " ") for s in sentences], [LlmDelta(text="Okay.")]])
+        tts = FakeTTS(delay=0.05)  # 100 ms of audio per sentence, slower than the LLM
+        session, events = make_session(FakeSTT([]), llm, tts, transport="websocket")
+        await session.handle_event({"type": "response.create"})
+        for _ in range(200):
+            if len(tts.spoken) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        await session.handle_event({"type": "response.cancel"})
+        await settle(session)
+        reply = session.items[-1]
+        assert reply["content"][0]["transcript"].rstrip().endswith("Foxtrot.")  # the LLM finished; TTS didn't
+
+        # The caller heard sentence 1 and half of sentence 2.
+        await session.handle_event({"type": "conversation.item.truncate", "item_id": reply["id"], "content_index": 0, "audio_end_ms": 150})
+        assert reply["content"][0]["transcript"] == "Alpha alpha. Bravo bravo"
+        await session.handle_event({"type": "response.create"})
+        await settle(session)
+        assert llm.requests[1]["messages"][-1] == {"role": "assistant", "content": "Alpha alpha. Bravo bravo"}
+        assert not [e for e in events if e["type"] == "error"]
 
     asyncio.run(run())

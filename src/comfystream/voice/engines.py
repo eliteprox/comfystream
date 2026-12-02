@@ -88,20 +88,23 @@ class ChatModel(Protocol):
     ) -> AsyncIterator[LlmDelta]: ...
 
 
-def resample_to_output(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """float32 or int16 mono at any rate -> 48 kHz mono int16."""
+def resample_pcm(samples: np.ndarray, sample_rate: int, target_rate: int) -> np.ndarray:
+    """float32 or int16 mono at any rate -> int16 mono at ``target_rate`` (one shot, flushed)."""
     if samples.dtype != np.int16:
         samples = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
-    if samples.size == 0:
-        return samples
-    if sample_rate == OUTPUT_RATE:
+    if samples.size == 0 or sample_rate == target_rate:
         return samples
     frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="s16", layout="mono")
     frame.sample_rate = sample_rate
-    resampler = av.AudioResampler(format="s16", layout="mono", rate=OUTPUT_RATE)
+    resampler = av.AudioResampler(format="s16", layout="mono", rate=target_rate)
     out = [f.to_ndarray().reshape(-1) for f in resampler.resample(frame)]
     out += [f.to_ndarray().reshape(-1) for f in resampler.resample(None)]
     return np.concatenate(out).astype(np.int16) if out else np.zeros(0, dtype=np.int16)
+
+
+def resample_to_output(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """float32 or int16 mono at any rate -> 48 kHz mono int16."""
+    return resample_pcm(samples, sample_rate, OUTPUT_RATE)
 
 
 class FasterWhisperSTT:
