@@ -12,8 +12,6 @@ unchanged once it points at the reserved session URL instead of api.openai.com:
                    Authorization: Bearer <secret>; offer SDP in, answer SDP out (201)
   GET  /realtime   WebSocket upgrade. Authorization: Bearer <secret> (servers), or
                    the subprotocol "openai-insecure-api-key.<secret>" (browsers)
-  GET  /realtime?call_id={session}   WebSocket upgrade: the sideband of a WebRTC
-                   call. Authorization: Bearer <sideband secret from /session>
   DELETE /realtime/{session}   hang up either kind of call
   GET  /status     engines, capacity, active sessions
   GET  /healthz
@@ -28,12 +26,13 @@ PCM16 at 24 kHz: ``input_audio_buffer.append`` in, ``response.audio.delta`` out.
 The whole call rides the orchestrator's HTTP proxy, so it needs no UDP. Meant
 for server callers; the caller plays the audio and truncates on barge-in.
 
-Every call is one WebSocket through the orchestrator's proxy, open for the life
-of the call. On the WebSocket transport that socket also carries the audio. A
-WebRTC call sends nothing through the orchestrator after the SDP answer, so it
-must have a sideband socket: whoever reserved the session opens it within
---sideband-grace of the answer, or the runner hangs up. It mirrors the call's events (no audio),
-accepts client events, and either side closing it hangs up the other.
+Keeping the paid session alive: livepeer/node (v1.0.9 and later) releases a
+persistent session 30 s after the last request through its session proxy ends.
+A WebSocket call is one open request, so it holds the session by itself. A
+WebRTC call sends nothing through the proxy after the SDP answer, so whoever
+reserved the session sends a request through it (GET /healthz) more often than
+every 30 s. When the keepalives stop, the orchestrator releases the session
+and the runner hangs up.
 
 When a call ends, the runner stops its paid session at the orchestrator
 (--no-stop-session-on-hangup keeps it), so payment ends with the call.
@@ -102,8 +101,6 @@ WS_HEARTBEAT_S = 20.0
 MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024
 # OpenAI's browser WebSocket clients pass the key as a subprotocol.
 WS_SECRET_PROTOCOL = "openai-insecure-api-key."
-# Under livepeer/node's 30 s idle release, so a call with no sideband ends here first.
-SIDEBAND_GRACE_S = 20.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,8 +111,6 @@ class RunnerSettings:
     ice_servers: tuple[dict[str, Any], ...] = ()
     cors_origin: str = "*"
     defaults: SessionConfig = field(default_factory=SessionConfig)
-    # A WebRTC call that gets no sideband socket within this long is hung up.
-    sideband_grace_s: float = SIDEBAND_GRACE_S
     stop_session_on_hangup: bool = True
     # Origins the runner will POST a session stop to (the orchestrator's).
     control_origins: tuple[str, ...] = ()
@@ -127,7 +122,6 @@ class PendingSession:
     config: SessionConfig
     secret: str
     expires_at: float
-    sideband_secret: str = ""
     control_url: str = ""
     token: str = ""
 
@@ -144,19 +138,12 @@ class VoiceCall:
     queue: asyncio.Queue[str] | None = None
     tasks: set[asyncio.Task] = field(default_factory=set)
     closed: bool = False
-    # WebRTC only: the reservation holder's socket through the orchestrator proxy.
-    sideband: web.WebSocketResponse | None = None
-    sideband_queue: asyncio.Queue[str] | None = None
-    sideband_secret: str = ""
-    sideband_deadline: asyncio.TimerHandle | None = None
     # Where and how to stop the paid session when the call ends.
     control_url: str = ""
     token: str = ""
 
     def send(self, event: dict[str, Any]) -> None:
         payload = json.dumps(event)
-        if self.sideband_queue is not None:
-            self.sideband_queue.put_nowait(payload)
         if self.queue is not None:
             self.queue.put_nowait(payload)
         elif self.channel is not None and self.channel.readyState == "open":
@@ -177,8 +164,6 @@ class VoiceCall:
         if self.closed:
             return
         self.closed = True
-        if self.sideband_deadline is not None:
-            self.sideband_deadline.cancel()
         with suppress(Exception):
             await self.agent.close()
         for task in list(self.tasks):
@@ -189,10 +174,9 @@ class VoiceCall:
         if self.pc is not None:
             with suppress(Exception):
                 await self.pc.close()
-        for socket in (self.ws, self.sideband):
-            if socket is not None and not socket.closed:
-                with suppress(Exception):
-                    await socket.close(code=WSCloseCode.OK, message=b"call ended")
+        if self.ws is not None and not self.ws.closed:
+            with suppress(Exception):
+                await self.ws.close(code=WSCloseCode.OK, message=b"call ended")
 
 
 @dataclass(slots=True)
@@ -315,20 +299,11 @@ async def _handle_session(request: web.Request) -> web.Response:
     except EventError as exc:
         return _error(400, exc.code, exc.message, exc.param)
     secret = f"ek_{secrets.token_urlsafe(24)}"
-    sideband_secret = f"sb_{secrets.token_urlsafe(24)}"
     expires_at = time.time() + settings.secret_ttl_s
     control_url, token = _session_control(request)
-    app["pending"][secret] = PendingSession(
-        session_id, config, secret, expires_at, sideband_secret, control_url, token
-    )
+    app["pending"][secret] = PendingSession(session_id, config, secret, expires_at, control_url, token)
     payload = config.to_json(session_id=session_id, stt_model=engines.stt.name)
     payload["client_secret"] = {"value": secret, "expires_at": int(expires_at)}
-    # For the reservation holder only: it must not reach the browser.
-    payload["sideband"] = {
-        "secret": sideband_secret,
-        "path": f"/realtime?call_id={session_id}",
-        "grace_s": settings.sideband_grace_s,
-    }
     payload["ice_servers"] = list(settings.ice_servers)
     return web.json_response(payload)
 
@@ -429,7 +404,6 @@ async def _handle_realtime(request: web.Request) -> web.Response:
         session_id=pending.session_id,
         pc=pc,
         agent=agent,
-        sideband_secret=pending.sideband_secret,
         control_url=control_url or pending.control_url,
         token=token or pending.token,
     )
@@ -461,10 +435,6 @@ async def _handle_realtime(request: web.Request) -> web.Response:
         await _end_call(app, pending.session_id, stop_session=False)
         return _error(400, "invalid_sdp", f"could not negotiate offer: {str(exc)[:200]}")
     agent.start()
-    # A WebRTC call exists only with its sideband: no socket, no call.
-    call.sideband_deadline = asyncio.get_running_loop().call_later(
-        settings.sideband_grace_s, _sideband_missed, app, call
-    )
     log.info("call started session=%s voice=%s", pending.session_id, pending.config.voice)
     return web.Response(
         status=201,
@@ -484,70 +454,6 @@ def _ws_secret(request: web.Request) -> str:
         if protocol.startswith(WS_SECRET_PROTOCOL):
             return protocol[len(WS_SECRET_PROTOCOL) :]
     return ""
-
-
-def _background(app: web.Application, coro) -> None:
-    task = asyncio.create_task(coro)
-    app["background"].add(task)
-    task.add_done_callback(app["background"].discard)
-
-
-def _sideband_missed(app: web.Application, call: VoiceCall) -> None:
-    if call.sideband is None and app["calls"].get(call.session_id) is call:
-        log.warning("no sideband within %.0fs; hanging up session=%s", app["settings"].sideband_grace_s, call.session_id)
-        _background(app, _end_call(app, call.session_id))
-
-
-async def _write_sideband(call: VoiceCall) -> None:
-    assert call.sideband is not None and call.sideband_queue is not None
-    try:
-        while True:
-            await call.sideband.send_str(await call.sideband_queue.get())
-    except ConnectionError:
-        pass  # the holder went away; the read loop ends the call
-    except Exception:
-        log.exception("sideband writer failed session=%s", call.session_id)
-
-
-async def _handle_sideband(request: web.Request, ws: web.WebSocketResponse, call_id: str) -> web.StreamResponse:
-    """Attach the reservation holder's socket to a WebRTC call, for its whole life."""
-    app = request.app
-    call: VoiceCall | None = app["calls"].get(call_id)
-    if call is None or call.pc is None:
-        return _error(404, "call_not_found", "no WebRTC call with this call_id", "call_id")
-    header_session = request.headers.get("Livepeer-Session-Id", "").strip()
-    if header_session and header_session != call_id:
-        return _error(403, "session_mismatch", "cannot attach to a different session")
-    if not secrets.compare_digest(_ws_secret(request).encode(), call.sideband_secret.encode()):
-        return _error(401, "invalid_sideband_secret", "missing or wrong sideband secret")
-    if call.sideband is not None:
-        return _error(409, "sideband_attached", "this call already has a sideband")
-    call.sideband = ws  # claimed before the first await, so a second attach sees it
-    if call.sideband_deadline is not None:
-        call.sideband_deadline.cancel()
-    try:
-        await ws.prepare(request)
-        call.sideband_queue = asyncio.Queue()
-        call.spawn(_write_sideband(call))
-        # Events sent before now went to the data channel only; this tells the holder where the call stands.
-        call.sideband_queue.put_nowait(json.dumps({"type": "sideband.attached", "session": call.agent.describe()}))
-        log.info("sideband attached session=%s", call_id)
-        async for message in ws:
-            if message.type == WSMsgType.TEXT:
-                try:
-                    event = json.loads(message.data)
-                except json.JSONDecodeError:
-                    call.agent.emit_error(EventError("invalid_json", "events must be JSON text"))
-                    continue
-                call.spawn(call.agent.handle_event(event))
-            elif message.type == WSMsgType.BINARY:
-                call.agent.emit_error(EventError("invalid_event", "send events as JSON text frames"))
-    finally:
-        # Nobody is watching the paid session any more, so the call ends with the socket.
-        if app["calls"].get(call_id) is call:
-            log.info("sideband closed; hanging up session=%s", call_id)
-            await _end_call(app, call_id)
-    return ws
 
 
 async def _write_events(call: VoiceCall) -> None:
@@ -570,9 +476,6 @@ async def _handle_realtime_ws(request: web.Request) -> web.StreamResponse:
     )
     if not ws.can_prepare(request).ok:
         return _error(426, "upgrade_required", "GET /realtime is a WebSocket upgrade; POST an SDP offer for WebRTC")
-    call_id = request.query.get("call_id", "").strip()
-    if call_id:
-        return await _handle_sideband(request, ws, call_id)
     # Auth fails as plain HTTP, before the upgrade, so clients see the status code.
     _sweep(app)
     pending: PendingSession | None = app["pending"].pop(_ws_secret(request), None)
@@ -685,9 +588,7 @@ async def _handle_status(request: web.Request) -> web.Response:
             "engines": {"stt": engines.stt.name, "llm": engines.llm.name, "tts": engines.tts.name},
             "voices": engines.tts.voices(),
             "defaults": settings.defaults.to_json(session_id="", stt_model=engines.stt.name),
-            "sessions": [
-                {**call.agent.describe(), "sideband": call.sideband is not None} for call in app["calls"].values()
-            ],
+            "sessions": [call.agent.describe() for call in app["calls"].values()],
         }
     )
 
@@ -721,7 +622,6 @@ def build_app(
     app["settings"] = settings
     app["pending"] = {}
     app["calls"] = {}
-    app["background"] = set()
     app["ignored_origins"] = set()
     app["stop_session"] = stop_session or _stop_paid_session
 
@@ -736,9 +636,6 @@ def build_app(
             await app["sweeper"]
         for session_id in list(app["calls"]):
             await _end_call(app, session_id)
-        for task in list(app["background"]):
-            with suppress(asyncio.CancelledError, Exception):
-                await task
         if on_cleanup is not None:
             await on_cleanup(app)
 
@@ -782,7 +679,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--secret-ttl", type=float, default=float(env("VOICE_SECRET_TTL_S", "60")))
     parser.add_argument("--ice-servers", default=env("VOICE_ICE_SERVERS", "stun:stun.l.google.com:19302"))
     parser.add_argument("--cors-origin", default=env("VOICE_CORS_ORIGIN", "*"))
-    parser.add_argument("--sideband-grace", type=float, default=float(env("VOICE_SIDEBAND_GRACE_S", str(SIDEBAND_GRACE_S))))
     parser.add_argument(
         "--stop-session-on-hangup",
         action=argparse.BooleanOptionalAction,
@@ -830,7 +726,6 @@ def main() -> None:
         secret_ttl_s=args.secret_ttl,
         ice_servers=parse_ice_servers(args.ice_servers),
         cors_origin=args.cors_origin,
-        sideband_grace_s=args.sideband_grace,
         stop_session_on_hangup=args.stop_session_on_hangup,
         control_origins=tuple(
             origin
@@ -868,7 +763,7 @@ def main() -> None:
                 "llm": args.llm_model,
                 "stt": args.stt_model,
                 "tts": tts.name,
-                "surfaces": ["session", "realtime", "sideband", "status"],
+                "surfaces": ["session", "realtime", "status"],
             },
             separators=(",", ":"),
         )

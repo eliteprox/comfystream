@@ -327,7 +327,7 @@ def test_websocket_voice_turn_with_tool_call():
 ORCH = "https://orch.test:8936"
 
 
-def _sideband_app(stops, **settings):
+def _paid_app(stops, **settings):
     async def _stop(control_url, token):
         stops.append((control_url, token))
 
@@ -368,127 +368,64 @@ async def _sessions(client):
     return (await (await client.get("/status")).json())["sessions"]
 
 
-def test_sideband_holds_a_webrtc_call_and_its_close_hangs_up():
+def test_webrtc_call_lives_until_hangup_or_release():
     async def run():
         stops: list[tuple[str, str]] = []
-        async with TestClient(TestServer(_sideband_app(stops))) as client:
-            headers = _proxied("rtc-1")
-            with pytest.raises(WSServerHandshakeError) as early:
-                await client.ws_connect("/realtime?call_id=rtc-1", headers=headers)
-            assert early.value.status == 404
-
-            pc, events, session = await _webrtc_call(client, headers)
-            sideband = session["sideband"]
-            assert sideband["secret"].startswith("sb_") and sideband["path"] == "/realtime?call_id=rtc-1"
-            auth = {"Authorization": f"Bearer {sideband['secret']}"}
-
-            for bad_headers, status in (
-                ({**headers, "Authorization": "Bearer sb_nope"}, 401),
-                # The WebRTC client secret is not a sideband secret.
-                ({**headers, "Authorization": f"Bearer {session['client_secret']['value']}"}, 401),
-                ({**headers, **auth, "Livepeer-Session-Id": "other"}, 403),
-            ):
-                with pytest.raises(WSServerHandshakeError) as refused:
-                    await client.ws_connect(sideband["path"], headers=bad_headers)
-                assert refused.value.status == status
-
-            ws = await client.ws_connect(sideband["path"], headers={**headers, **auth})
-            attached = await ws.receive_json(timeout=5)
-            assert attached["type"] == "sideband.attached" and attached["session"]["session"] == "rtc-1"
-            with pytest.raises(WSServerHandshakeError) as second:
-                await client.ws_connect(sideband["path"], headers={**headers, **auth})
-            assert second.value.status == 409
-            assert (await _sessions(client))[0]["sideband"] is True
-
-            # Events sent on the sideband reach the agent, and its events come back on both paths.
-            await ws.send_json({"type": "session.update", "session": {"instructions": "Be brief."}})
-            mirrored: list[dict] = []
-            while not any(e["type"] == "session.updated" for e in mirrored):
-                mirrored.append(await ws.receive_json(timeout=10))
-            assert mirrored[-1]["session"]["instructions"] == "Be brief."
-            await _wait_for(events, "session.updated")
-            assert not any(e["type"] == "response.audio.delta" for e in mirrored)
-
-            # The holder dropping the socket hangs up the call and stops the paid session.
-            await ws.close()
-
-            async def _ended():
-                return await _sessions(client) == []
-
-            await _wait_until(_ended)
-
-            async def _stopped():
-                return stops == [(headers["Livepeer-Session-Control"], "tok")]
-
-            await _wait_until(_stopped)  # the stop follows the call's teardown
-            await pc.close()
-
-    asyncio.run(run())
-
-
-def test_call_end_closes_the_sideband():
-    async def run():
-        stops: list[tuple[str, str]] = []
-        app = _sideband_app(stops)
+        app = _paid_app(stops)
         async with TestClient(TestServer(app)) as client:
-            # A hangup closes the sideband from the runner side and stops the session once.
-            headers = _proxied("rtc-2")
+            # No sideband: the reservation holder keeps the session alive with
+            # requests through the proxy, and the call has no attach deadline.
+            headers = _proxied("rtc-1")
             pc, _, session = await _webrtc_call(client, headers)
-            auth = {"Authorization": f"Bearer {session['sideband']['secret']}"}
-            ws = await client.ws_connect(session["sideband"]["path"], headers={**headers, **auth})
-            assert (await client.delete("/realtime/rtc-2", headers=headers)).status == 200
-            while not ws.closed:
-                await ws.receive(timeout=5)
-            assert ws.close_code == 1000
+            assert "sideband" not in session
+            with pytest.raises(WSServerHandshakeError) as refused:
+                await client.ws_connect("/realtime?call_id=rtc-1", headers=headers)
+            assert refused.value.status == 401
+            await asyncio.sleep(1.0)
+            assert (await client.get("/healthz", headers=headers)).status == 200
+            assert [s["session"] for s in await _sessions(client)] == ["rtc-1"]
+
+            # A hangup ends the call and stops the paid session once.
+            assert (await client.delete("/realtime/rtc-1", headers=headers)).status == 200
+            assert await _sessions(client) == []
             assert stops == [(headers["Livepeer-Session-Control"], "tok")]
             await pc.close()
 
-            # The orchestrator's own release needs no stop sent back to it.
-            headers = _proxied("rtc-3")
-            pc, _, session = await _webrtc_call(client, headers)
-            auth = {"Authorization": f"Bearer {session['sideband']['secret']}"}
-            ws = await client.ws_connect(session["sideband"]["path"], headers={**headers, **auth})
-            await _on_session_release(app, SimpleNamespace(session_id="rtc-3"))
-            while not ws.closed:
-                await ws.receive(timeout=5)
+            # When the keepalives stop, the orchestrator releases the session and
+            # the runner hangs up, with no stop sent back to it.
+            headers = _proxied("rtc-2")
+            pc, _, _ = await _webrtc_call(client, headers)
+            await _on_session_release(app, SimpleNamespace(session_id="rtc-2"))
             assert await _sessions(client) == [] and len(stops) == 1
             await pc.close()
+
+            # The peer going away ends the call and stops the paid session.
+            headers = _proxied("rtc-3")
+            pc, _, _ = await _webrtc_call(client, headers)
+
+            async def _connected():
+                return pc.connectionState == "connected"
+
+            await _wait_until(_connected)
+            await pc.close()
+
+            async def _stopped():
+                return await _sessions(client) == [] and len(stops) == 2
+
+            await _wait_until(_stopped)
+            assert stops[-1] == (headers["Livepeer-Session-Control"], "tok")
 
     asyncio.run(run())
 
 
-def test_sideband_grace_and_untrusted_control_origin():
+def test_untrusted_control_origin_is_never_called():
     async def run():
         stops: list[tuple[str, str]] = []
-        app = _sideband_app(stops, sideband_grace_s=0.5)
-        async with TestClient(TestServer(app)) as client:
-            # The stop address is not the orchestrator's, so the runner never posts to it.
+        async with TestClient(TestServer(_paid_app(stops))) as client:
             headers = _proxied("rtc-4", control_origin="https://elsewhere.test")
-            pc, _, session = await _webrtc_call(client, headers)
-            assert session["sideband"]["grace_s"] == 0.5
-            assert len(await _sessions(client)) == 1
-
-            async def _ended():
-                return await _sessions(client) == []
-
-            await _wait_until(_ended)
+            pc, _, _ = await _webrtc_call(client, headers)
+            assert (await client.delete("/realtime/rtc-4", headers=headers)).status == 200
             assert stops == []
-            await pc.close()
-
-            # A sideband that attaches in time keeps the call past the grace period.
-            headers = _proxied("rtc-5")
-            pc, _, session = await _webrtc_call(client, headers)
-            auth = {"Authorization": f"Bearer {session['sideband']['secret']}"}
-            ws = await client.ws_connect(session["sideband"]["path"], headers={**headers, **auth})
-            await asyncio.sleep(1.0)
-            assert (await _sessions(client))[0]["sideband"] is True
-            await ws.close()
-
-            async def _stopped():
-                return stops == [(headers["Livepeer-Session-Control"], "tok")]
-
-            await _wait_until(_stopped)
-            assert await _sessions(client) == []
             await pc.close()
 
     asyncio.run(run())
@@ -520,7 +457,7 @@ def test_paid_session_stop_reaches_the_runner_stop_route():
 def test_control_origin_follows_the_registration():
     async def run():
         stops: list[tuple[str, str]] = []
-        app = _sideband_app(stops)
+        app = _paid_app(stops)
         async with TestClient(TestServer(app)) as client:
             # The SDK keeps the callback URL the orchestrator reported; its origin is trusted too.
             app["registration"] = SimpleNamespace(orchestrator_url="http://orch-internal:8935")
