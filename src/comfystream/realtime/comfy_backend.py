@@ -16,11 +16,14 @@ import numpy as np
 import torch
 
 from comfystream.pipeline import Pipeline
+from comfystream.realtime.params import ParamError
 from comfystream.realtime.spec import RealtimePipelineSpec
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 PROMPT_PARAMS = ("prompt", "negative_prompt")
 TEXT_PARAMS = {"prompt", "negative_prompt"}
+# Sampler input carrying every ControlNet strength as JSON {"<index>": scale}.
+SCALES_INPUT = "conditioning_scales"
 # The first frame loads models and may build TensorRT engines for a new GPU arch.
 FIRST_FRAME_TIMEOUT_S = 1800.0
 
@@ -51,6 +54,15 @@ class ComfyWorkflowBackend:
         self.prompt_nodes = [str(node) for node in options.get("prompt_nodes", [])]
         declared = options.get("params")
         self.param_names = [str(name) for name in declared] if declared else list(PROMPT_PARAMS)
+        # Flat param -> ControlNet index in the workflow's controlnet list.
+        self.controlnet_params = {
+            str(name): int(index)
+            for name, index in (options.get("controlnet_params") or {}).items()
+        }
+        unknown = sorted(set(self.controlnet_params) - set(self.param_names))
+        if unknown:
+            raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
+        self.max_t_index: int | None = None
         self.blacklist_custom_nodes = list(
             options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
         )
@@ -72,13 +84,67 @@ class ComfyWorkflowBackend:
             if isinstance(node.get("inputs", {}).get("prompt"), str)
         ]
 
+    def _base_scales(self, inputs: Mapping[str, Any]) -> dict[str, float]:
+        raw = inputs.get(SCALES_INPUT)
+        if not raw:
+            return {}
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        return {str(key): float(value) for key, value in dict(parsed).items()}
+
+    def _node_inputs(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
+        """Translate flat session params into the target node's input values."""
+        out: dict[str, Any] = {}
+        scales = self._base_scales(inputs)
+        for key, value in self.params.items():
+            if key in self.controlnet_params:
+                scales[str(self.controlnet_params[key])] = float(value)
+            elif key == "t_index_list":
+                out[key] = ",".join(str(int(item)) for item in value)
+            else:
+                out[key] = value
+        if self.controlnet_params:
+            out[SCALES_INPUT] = json.dumps(scales, sort_keys=True)
+        return out
+
     def _render_workflow(self) -> dict[str, Any]:
         workflow = copy.deepcopy(self.workflow)
         for node_id in self._prompt_targets():
-            workflow[node_id]["inputs"].update(self.params)
+            inputs = workflow[node_id]["inputs"]
+            inputs.update(self._node_inputs(inputs))
         return workflow
 
-    async def load(self) -> None:
+    def _read_defaults(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
+        defaults: dict[str, Any] = {}
+        scales = self._base_scales(inputs)
+        for key in self.param_names:
+            if key in self.controlnet_params:
+                index = str(self.controlnet_params[key])
+                if index not in scales:
+                    raise ValueError(
+                        f"{self.workflow_path.name}: {SCALES_INPUT} has no entry {index} for {key}"
+                    )
+                defaults[key] = scales[index]
+            elif key not in inputs:
+                continue
+            elif key in TEXT_PARAMS:
+                defaults[key] = str(inputs[key])
+            elif key == "t_index_list":
+                defaults[key] = [int(item) for item in str(inputs[key]).split(",") if item.strip()]
+            else:
+                defaults[key] = inputs[key]
+        return defaults
+
+    def _check(self, params: Mapping[str, Any]) -> None:
+        indexes = params.get("t_index_list")
+        if indexes and self.max_t_index is not None and max(indexes) > self.max_t_index:
+            raise ParamError(
+                "invalid_param",
+                "t_index_list",
+                f"t_index_list items must be <= {self.max_t_index} (num_inference_steps - 1)",
+            )
+
+    def _load_workflow(self) -> None:
+        """Read the workflow and derive param defaults; no GPU work."""
         raw = self.workflow_path.read_bytes()
         self.workflow_sha256 = hashlib.sha256(raw).hexdigest()
         workflow = json.loads(raw)
@@ -88,15 +154,20 @@ class ComfyWorkflowBackend:
                 if "engine_dir" in node.get("inputs", {}):
                     node["inputs"]["engine_dir"] = engine_dir
         self.workflow = workflow
+        steps = [
+            int(node["inputs"]["num_inference_steps"])
+            for node in workflow.values()
+            if isinstance(node.get("inputs", {}).get("num_inference_steps"), int)
+        ]
+        self.max_t_index = min(steps) - 1 if steps else None
         targets = self._prompt_targets()
         if targets:
-            inputs = workflow[targets[0]]["inputs"]
-            self._defaults = {
-                key: (str(inputs[key]) if key in TEXT_PARAMS else inputs[key])
-                for key in self.param_names
-                if key in inputs
-            }
+            self._defaults = self._read_defaults(workflow[targets[0]]["inputs"])
+        self._check(self._defaults)
         self.params = dict(self._defaults)
+
+    async def load(self) -> None:
+        self._load_workflow()
         self.pipeline = Pipeline(
             width=self.width,
             height=self.height,
@@ -164,6 +235,7 @@ class ComfyWorkflowBackend:
             await self.pipeline.stop_streaming()
 
     async def apply(self, params: dict[str, Any], session_id: str = "") -> None:
+        self._check(params)
         for key, value in params.items():
             if key not in self.param_names:
                 continue

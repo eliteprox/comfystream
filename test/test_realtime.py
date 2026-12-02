@@ -756,3 +756,172 @@ async def test_comfy_backend_close_joins_nested_pipeline():
     assert pipeline.closed
     assert backend.pipeline is None
     await backend.close()
+
+
+SD_TURBO_CN_WORKFLOW = "workflows/comfystream/sd-turbo-controlnet-streamdiffusion-trt-api.json"
+SD_PARAMS = [
+    "prompt",
+    "negative_prompt",
+    "t_index_list",
+    "guidance_scale",
+    "delta",
+    "depth_scale",
+    "soft_edge_scale",
+    "color_scale",
+    "prompt_transition_s",
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [([0, 10, 20, 24], [0, 10, 20, 24]), ("8, 16", [8, 16]), ("[3]", [3]), ([4.0, 9], [4, 9])],
+)
+def test_t_index_list_is_normalized(value, expected):
+    params = validate_params("comfy_workflow", {"t_index_list": value}, SD_PARAMS)
+    assert params == {"t_index_list": expected}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[], [10, 5], [5, 5], [0, 1, 2, 3, 4], [-1], [100], [1.5], "a,b", [True], 7],
+)
+def test_t_index_list_rejects_bad_values(value):
+    with pytest.raises(ParamError) as exc:
+        validate_params("comfy_workflow", {"t_index_list": value}, SD_PARAMS)
+    assert exc.value.field == "t_index_list"
+
+
+def test_controlnet_scales_are_bounded():
+    assert validate_params("comfy_workflow", {"depth_scale": 1}, SD_PARAMS) == {"depth_scale": 1.0}
+    with pytest.raises(ParamError):
+        validate_params("comfy_workflow", {"depth_scale": 1.5}, SD_PARAMS)
+
+
+def _sd_backend(**options):
+    from comfystream.realtime.comfy_backend import ComfyWorkflowBackend
+
+    spec = RealtimePipelineSpec(
+        name="sd-turbo",
+        app="x/sd-turbo",
+        backend="comfy_workflow",
+        port=9100,
+        options={
+            "workflow": SD_TURBO_CN_WORKFLOW,
+            "prompt_nodes": ["59"],
+            "params": SD_PARAMS,
+            "controlnet_params": {"depth_scale": 0, "soft_edge_scale": 1, "color_scale": 2},
+            **options,
+        },
+    )
+    backend = ComfyWorkflowBackend(spec)
+    backend._load_workflow()
+    return backend
+
+
+def test_sd_turbo_workflow_defaults_come_from_the_sampler_node():
+    backend = _sd_backend()
+    defaults = backend.defaults()
+    assert defaults["t_index_list"] == [0, 10, 20, 24]
+    assert (defaults["depth_scale"], defaults["soft_edge_scale"], defaults["color_scale"]) == (
+        0.5,
+        0.2,
+        0.15,
+    )
+    assert defaults["delta"] == 0.6 and defaults["guidance_scale"] == 1.0
+    assert backend.max_t_index == 24
+    # Every ControlNet the sampler scales is declared (and loaded) on the config node.
+    declared = json.loads(backend.workflow["52"]["inputs"]["controlnets_json"])
+    assert [cn["model_id"].split("/")[1] for cn in declared] == [
+        "controlnet-sd21-depth-diffusers",
+        "controlnet-sd21-hed-diffusers",
+        "controlnet-sd21-color-diffusers",
+    ]
+    assert [cn["conditioning_scale"] for cn in declared] == [0.5, 0.2, 0.15]
+
+
+def test_live_params_render_onto_sampler_inputs_only():
+    backend = _sd_backend()
+    loader_before = json.dumps(backend.workflow["52"], sort_keys=True)
+    backend.params.update(t_index_list=[16, 24], depth_scale=0.9, color_scale=0.0)
+    rendered = backend._render_workflow()
+    sampler = rendered["59"]["inputs"]
+    assert sampler["t_index_list"] == "16,24"
+    assert json.loads(sampler["conditioning_scales"]) == {"0": 0.9, "1": 0.2, "2": 0.0}
+    assert "depth_scale" not in sampler
+    # The config and loader nodes stay byte-identical, so ComfyUI keeps the
+    # loaded wrapper cached and a live change never reloads the model.
+    assert json.dumps(rendered["52"], sort_keys=True) == loader_before
+    assert rendered["47"] == backend.workflow["47"]
+
+
+def test_t_index_beyond_steps_is_refused():
+    backend = _sd_backend()
+    with pytest.raises(ParamError) as exc:
+        asyncio.run(backend.apply({"t_index_list": [10, 30]}))
+    assert exc.value.field == "t_index_list"
+
+
+def test_controlnet_params_must_be_declared():
+    with pytest.raises(ValueError, match="controlnet_params"):
+        _sd_backend(params=["prompt"])
+
+
+def test_last_fallback_holds_the_last_frame_and_falls_back_to_the_slate():
+    from comfystream.realtime.fallback import FallbackFrames
+
+    fallbacks = FallbackFrames({}, 8, 8)
+    slate = fallbacks.frame("last", 1, Fraction(1, 30)).to_ndarray(format="rgb24")
+    assert (slate == fallbacks.frame(None, 1, Fraction(1, 30)).to_ndarray(format="rgb24")).all()
+    held = av.VideoFrame.from_ndarray(np.full((8, 8, 3), 200, dtype=np.uint8), format="rgb24")
+    frame = fallbacks.frame("last", 7, Fraction(1, 30), held)
+    assert frame.pts == 7
+    assert (frame.to_ndarray(format="rgb24") == 200).all()
+    # A held frame from before a resolution change is not reused.
+    small = av.VideoFrame.from_ndarray(np.zeros((4, 4, 3), dtype=np.uint8), format="rgb24")
+    assert fallbacks.frame("last", 8, Fraction(1, 30), small).width == 8
+
+
+def test_default_fallback_can_be_last(tmp_path):
+    path = _write(
+        tmp_path,
+        """
+        pipelines:
+          p:
+            app: x/p
+            backend: comfy_workflow
+            port: 9001
+            fallbacks: {default: last}
+            options: {workflow: w.json}
+        """,
+    )
+    specs, _ = load_realtime_config(path)
+    assert specs[0].fallbacks == {"default": "last"}
+    bad = _write(
+        tmp_path,
+        """
+        pipelines:
+          p:
+            app: x/p
+            backend: comfy_workflow
+            port: 9001
+            fallbacks: {last: "#000000"}
+            options: {workflow: w.json}
+        """,
+    )
+    with pytest.raises(RealtimeSpecError, match="built in"):
+        load_realtime_config(bad)
+
+
+def test_repo_config_stages_the_controlnet_pipeline_beside_sd_turbo():
+    specs, capacity = load_realtime_config(REPO / "configs" / "realtime.yaml")
+    by_name = {spec.name: spec for spec in specs}
+    staged, live = by_name["sd-turbo-controlnet"], by_name["sd-turbo"]
+    # The client's live pipeline keeps its workflow until the staged one is signed off.
+    assert live.options["workflow"].endswith("sd-turbo-streamdiffusion-trt-api.json")
+    assert staged.options["workflow"] == SD_TURBO_CN_WORKFLOW
+    assert staged.gpu == live.gpu and staged.policy == "cold"
+    assert staged.port not in {spec.port for spec in specs if spec is not staged}
+    assert staged.presets["classic"]["t_index_list"] == [8, 16]
+    # The packaged copy of the workflow matches the checkout.
+    packaged = REPO / "src" / "comfystream" / "assets" / SD_TURBO_CN_WORKFLOW
+    assert packaged.read_text() == (REPO / SD_TURBO_CN_WORKFLOW).read_text()

@@ -85,6 +85,8 @@ class StreamSession:
     frame_ready: asyncio.Event = field(default_factory=asyncio.Event)
     processor_idle: asyncio.Event = field(default_factory=asyncio.Event)
     publish_url: str = ""
+    # Last generated video frame, held on screen by the "last" fallback.
+    last_frame: Any = None
 
     def pause(self) -> bool:
         if self.status != ACTIVE:

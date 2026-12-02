@@ -57,14 +57,16 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
 
 # One interpreter for every realtime pipeline. StreamDiffusion's diffusers fork
 # is not installed: upstream diffusers 0.39 (FLUX.2 Klein) is already in the env.
-# muxionlabs/ComfyUI-StreamDiffusion@d2206e5 pins
-# muxionlabs/StreamDiffusion@233f866 (protobuf>=6.31.1, diffusers>=0.39.0).
-ARG STREAMDIFFUSION_NODE_REF=d2206e59633cfc2790f1ca8c5a06d3ed1dd0d7b7
+# muxionlabs/ComfyUI-StreamDiffusion@13e44c2 (multi-ControlNet, live scales,
+# prompt easing; on top of d2206e5) pins muxionlabs/StreamDiffusion@233f866
+# (protobuf>=6.31.1, diffusers>=0.39.0).
+ARG STREAMDIFFUSION_NODE_BRANCH=feat/multi-controlnet-live-params
+ARG STREAMDIFFUSION_NODE_REF=13e44c2bc2b79546f03c666b40541d1005d3c268
 RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && conda activate comfystream \
   && NODE=/workspace/ComfyUI/custom_nodes/ComfyUI-StreamDiffusion \
   && rm -rf "${NODE}" \
-  && git clone --branch bump-protobuf-for-livepeer-gateway \
+  && git clone --branch "${STREAMDIFFUSION_NODE_BRANCH}" \
        https://github.com/muxionlabs/ComfyUI-StreamDiffusion "${NODE}" \
   && git -C "${NODE}" checkout "${STREAMDIFFUSION_NODE_REF}" \
   && grep -v -E "^(torch|torchvision|xformers|insightface)([=<> @]|$)" \
@@ -88,6 +90,7 @@ COPY src/comfystream/realtime /workspace/comfystream/src/comfystream/realtime
 COPY configs/fal /workspace/comfystream/configs/fal
 COPY configs/realtime.yaml /workspace/comfystream/configs/realtime.yaml
 COPY workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json /workspace/comfystream/workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json
+COPY workflows/comfystream/sd-turbo-controlnet-streamdiffusion-trt-api.json /workspace/comfystream/workflows/comfystream/sd-turbo-controlnet-streamdiffusion-trt-api.json
 COPY workflows/comfystream/flux-klein-api.json /workspace/comfystream/workflows/comfystream/flux-klein-api.json
 COPY configs/nodes-live-runner.yaml /workspace/comfystream/configs/nodes-live-runner.yaml
 COPY nodes/tensor_utils/flux_klein_stream.py /workspace/comfystream/nodes/tensor_utils/flux_klein_stream.py

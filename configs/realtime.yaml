@@ -114,3 +114,72 @@ pipelines:
       prompt_nodes: ["59"]
       width: 512
       height: 512
+
+  sd-turbo-controlnet:
+    app: live/sd-turbo-controlnet
+    backend: comfy_workflow
+    port: 8722
+    gpu: GPU-745244ef-3615-57bd-458f-299fe2289f5a  # RTX 3090 Ti; VRAM unmeasured (swaps with the others)
+    # Staged ControlNet build of sd-turbo for client testing; replaces sd-turbo's
+    # workflow once signed off. Cold, so it only takes the GPU while it streams.
+    policy: cold
+    # The StreamDiffusion TensorRT workflow runs one stream at a time.
+    capacity: 1
+    model: stabilityai/sd-turbo
+    # Estimate until measured: the three ControlNet engines add to the load. A new
+    # GPU arch builds UNet+ControlNet engines once (expect well over 6 min).
+    cold_start_s: 45
+    session_idle_timeout_s: 15
+    # USD per hour; the orchestrator advertises it per second.
+    price: 0.35
+    currency: usd
+    unit: hour
+    # Defaults (in the workflow) are Daydream's known-good karaoke settings:
+    # 25 steps, t_index_list [0,10,20,24], delta 0.6, depth 0.5 / soft edge 0.2 /
+    # color 0.15. Depth, soft-edge (HED) and color ControlNets all load at boot,
+    # so their strengths, t_index_list, guidance_scale and delta change live.
+    presets:
+      neon-stage:
+        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
+        negative_prompt: blurry, low quality, distorted
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+        negative_prompt: blurry, low quality, photo
+      anime:
+        prompt: masterpiece, high quality, detailed anime character
+        negative_prompt: blurry, low quality, distorted, 3d render
+      # The pre-ControlNet look: light restyle, no structure conditioning.
+      classic:
+        prompt: masterpiece, high quality, detailed anime character
+        negative_prompt: blurry, low quality, distorted, 3d render
+        t_index_list: [8, 16]
+        depth_scale: 0.0
+        soft_edge_scale: 0.0
+        color_scale: 0.0
+    env:
+      HF_HUB_CACHE: /workspace/ComfyUI/models
+      HF_HUB_OFFLINE: "1"
+    options:
+      # Needs ComfyUI-StreamDiffusion with controlnets_json / conditioning_scales /
+      # prompt_transition_s, the three thibaud/controlnet-sd21-*-diffusers repos in
+      # HF_HUB_CACHE, and the Depth-Anything TensorRT engine named in the workflow.
+      workflow: workflows/comfystream/sd-turbo-controlnet-streamdiffusion-trt-api.json
+      engine_root: /workspace/ComfyUI/models/ComfyStream--engines
+      prompt_nodes: ["59"]
+      params:
+        - prompt
+        - negative_prompt
+        - t_index_list
+        - guidance_scale
+        - delta
+        - depth_scale
+        - soft_edge_scale
+        - color_scale
+        - prompt_transition_s
+      # Flat param -> index in the workflow's controlnets_json list.
+      controlnet_params:
+        depth_scale: 0
+        soft_edge_scale: 1
+        color_scale: 2
+      width: 512
+      height: 512

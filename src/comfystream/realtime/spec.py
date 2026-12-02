@@ -40,6 +40,8 @@ BACKEND_IO = {
 METADATA_LIMIT_BYTES = 1024
 SURFACES = ("stream", "update", "pause", "resume", "stop", "session", "status", "stats")
 DEFAULT_FALLBACK = "default"
+# Built-in fallback that holds the session's last generated frame.
+LAST_FRAME_FALLBACK = "last"
 HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
@@ -233,10 +235,15 @@ def _parse_fallbacks(name: str, raw: Any) -> dict[str, str]:
     if not isinstance(raw, dict):
         raise RealtimeSpecError(f"{name}: fallbacks must map fallback name -> image or color")
     fallbacks = {str(key): str(value) for key, value in raw.items()}
+    if LAST_FRAME_FALLBACK in fallbacks:
+        raise RealtimeSpecError(f"{name}: fallback name {LAST_FRAME_FALLBACK!r} is built in")
     for key, value in fallbacks.items():
+        if value == LAST_FRAME_FALLBACK:
+            continue
         if not HEX_COLOR.match(value) and not Path(value).suffix:
             raise RealtimeSpecError(
-                f"{name}: fallback {key!r} must be an image path or a #rrggbb color"
+                f"{name}: fallback {key!r} must be an image path, a #rrggbb color, "
+                f"or {LAST_FRAME_FALLBACK!r}"
             )
     return fallbacks
 
