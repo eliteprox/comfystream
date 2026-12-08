@@ -170,9 +170,10 @@ VOICE_LLM_MODEL=Qwen/Qwen2.5-7B-Instruct LIVEPEER_ORCH_SECRET=... \
 ## Network
 
 The orchestrator proxies HTTP: `/session`, the WebRTC SDP exchange, and the
-WebSocket upgrade. A WebSocket call stays on that path end to end. The upgrade
-through the proxy is shown by livepeer-gateway's `ping-pong` example on a
-discovery URL; it is not yet tested on a paid session's `app_url`. WebRTC media
+WebSocket upgrade. A WebSocket call stays on that path end to end. Tested on a
+paid session's `app_url` on December 8, 2026: a spoken question sent as
+`input_audio_buffer.append` was transcribed, answered through a client tool
+call and spoken back, 5.4 s from reservation to the last reply. WebRTC media
 goes directly between the client and the runner host, so the host must accept
 inbound UDP from clients. Behind NAT or a strict firewall,
 add a TURN server, either as JSON in `--ice-servers` / `VOICE_ICE_SERVERS`
