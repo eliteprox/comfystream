@@ -9,7 +9,8 @@ unchanged once it points at the reserved session URL instead of api.openai.com:
                    -> {"id", "object": "realtime.session", ..., "client_secret":
                        {"value", "expires_at"}, "ice_servers": [...]}
   POST /realtime   WebRTC. Content-Type: application/sdp,
-                   Authorization: Bearer <secret>; offer SDP in, answer SDP out (201)
+                   Authorization: Bearer <secret> (or ?client_secret=<secret> behind a
+                   proxy that drops Authorization); offer SDP in, answer SDP out (201)
   GET  /realtime   WebSocket upgrade. Authorization: Bearer <secret> (servers), or
                    the subprotocol "openai-insecure-api-key.<secret>" (browsers)
   DELETE /realtime/{session}   hang up either kind of call
@@ -101,6 +102,7 @@ WS_HEARTBEAT_S = 20.0
 MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024
 # OpenAI's browser WebSocket clients pass the key as a subprotocol.
 WS_SECRET_PROTOCOL = "openai-insecure-api-key."
+SECRET_QUERY = "client_secret"
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,8 +311,13 @@ async def _handle_session(request: web.Request) -> web.Response:
 
 
 def _bearer(request: web.Request) -> str:
+    """The client secret: ``Authorization: Bearer``, else the ``client_secret`` query
+    parameter. A proxy that authenticates its own caller (livepeer-builder's session
+    proxy) drops ``Authorization`` but passes the query as written."""
     header = request.headers.get("Authorization", "")
-    return header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return request.query.get(SECRET_QUERY, "").strip()
 
 
 def _ice_configuration(settings: RunnerSettings) -> RTCConfiguration:
@@ -445,7 +452,7 @@ async def _handle_realtime(request: web.Request) -> web.Response:
 
 
 def _ws_secret(request: web.Request) -> str:
-    """Bearer header (server callers), else OpenAI's browser key subprotocol."""
+    """Bearer header or ``client_secret`` query, else OpenAI's browser key subprotocol."""
     bearer = _bearer(request)
     if bearer:
         return bearer

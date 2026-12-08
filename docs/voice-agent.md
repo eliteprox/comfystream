@@ -26,7 +26,7 @@ assistant item ◀─ OpenAI-compatible chat (streamed, tools) ─▶ sentence c
 | Route | Purpose |
 | --- | --- |
 | `POST /session` | Mint a single-use `client_secret` (60 s TTL) for the caller's `Livepeer-Session-Id`. The body is any `session.update` field (`voice`, `instructions`, `tools`, `turn_detection`, ...). The response has the OpenAI `realtime.session` shape plus `ice_servers`. |
-| `POST /realtime` | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <client_secret>`. Takes the offer SDP and answers `201` with the answer SDP. |
+| `POST /realtime` | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <client_secret>`, or `?client_secret=<client_secret>` through a proxy that drops `Authorization` (livepeer-builder's session proxy does). Takes the offer SDP and answers `201` with the answer SDP. |
 | `GET /realtime` | WebSocket upgrade. `Authorization: Bearer <client_secret>`, or the subprotocol `openai-insecure-api-key.<client_secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade. |
 | `DELETE /realtime/{session}` | Hang up either kind of call. |
 | `GET /status`, `GET /healthz` | Engines, voices, capacity, `transports`, per-session stats (including each call's `transport`). `GET /healthz` is the keepalive path. |
@@ -74,7 +74,11 @@ such as a WebSocket, counts for as long as it stays open.
 
   The runner advertises this path as `"keepalive": "/healthz"` in its
   registration metadata, following the live runner standard's optional
-  session `keepalive` key.
+  session `keepalive` key. A session opened through livepeer-builder's engine
+  (`POST /v1/sessions`, `releases/m4`) needs none of this from its caller: the
+  engine reads the declared path and sends `GET {app_url}/healthz` every 10 s
+  while nothing is open through its proxy, and `max_duration_s` caps what a
+  forgotten call costs.
 
   When the keepalives stop, the orchestrator releases the session (reason
   `idle_timeout`), its release callback reaches the runner, and the runner hangs

@@ -128,6 +128,22 @@ def test_session_mint_auth_and_capacity():
     asyncio.run(run())
 
 
+def test_secret_in_query_when_a_proxy_drops_authorization():
+    async def run():
+        engines, _ = _engines()
+        app = build_app(engines, RunnerSettings(defaults=SessionConfig(model="fake-llm")))
+        async with TestClient(TestServer(app)) as client:
+            secret = (await (await client.post("/session", json={})).json())["client_secret"]["value"]
+            sdp = {"Content-Type": "application/sdp"}
+            # Accepted (and spent): a bad offer is the SDP's fault, not the credential's.
+            bad_offer = await client.post(f"/realtime?client_secret={secret}", data="v=0", headers=sdp)
+            assert bad_offer.status == 400 and (await bad_offer.json())["error"]["code"] == "invalid_sdp"
+            reuse = await client.post(f"/realtime?client_secret={secret}", data="v=0", headers=sdp)
+            assert reuse.status == 401
+
+    asyncio.run(run())
+
+
 def test_webrtc_voice_turn_with_tool_call():
     async def run():
         engines, llm = _engines()
