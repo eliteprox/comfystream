@@ -724,7 +724,11 @@ def main() -> None:
     if not args.llm_model:
         raise SystemExit("--llm-model / VOICE_LLM_MODEL is required (model served at --llm-url)")
     stt = FasterWhisperSTT(args.stt_model, device=args.stt_device, compute_type=args.stt_compute_type)
-    tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
+    if qwen_path := os.environ.get("VOICE_QWEN_TTS_PATH"):
+        from comfystream.voice.qwen_speech import QwenSpeech
+        tts = QwenSpeech(qwen_path)
+    else:
+        tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
     llm = OpenAICompatibleChat(args.llm_url, args.llm_model, api_key=os.environ.get("VOICE_LLM_API_KEY", ""))
     engines = Engines(stt=stt, llm=llm, tts=tts)
     settings = RunnerSettings(
