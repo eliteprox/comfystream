@@ -1,0 +1,10 @@
+# Add this overlay after docker-compose.voice-runner.yml for network-backed inference.
+services:
+  voice-llm:
+    profiles: [local-llm]
+  comfystream-voice-runner:
+    depends_on: !reset {}
+    environment:
+      VOICE_LLM_URL: ${VOICE_NETWORK_LLM_URL:-https://router.pymthouse.com/v1}
+      VOICE_LLM_MODEL: ${VOICE_NETWORK_LLM_MODEL:-Qwen4-35B-A3B-low}
+      VOICE_LLM_API_KEY: ${VOICE_NETWORK_LLM_API_KEY:?Set the runner-owned inference credential}
