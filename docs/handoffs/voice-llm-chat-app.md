@@ -1,8 +1,7 @@
 # Handoff: deploy the shared `voice-llm` and the `chat` app on eliteprd1
 
-Status (2026-12-15): **code complete and tested against a local orchestrator. Not yet
-deployed.** This is for the deploying engineer. There are no secrets in this file.
-Section 7 is the record of what was changed; fill it in as you go.
+Status (2026-12-15): **deployed to eliteprd1 from `4ee87dec`; the 15-minute settled check is
+still open.** Section 7 is the record of what was changed. There are no secrets in this file.
 
 ## 1. What ships
 
@@ -14,7 +13,7 @@ Section 7 is the record of what was changed; fill it in as you go.
 
 Background: "The shared LLM" in `docs/voice-agent.md`.
 
-## 2. The host today
+## 2. The host before this change
 
 - Compose project `comfystream` runs from `/home/elite/repos/comfystream`, at `53c374ae`.
   That checkout is never edited or switched. This branch goes in its own folder.
@@ -186,7 +185,8 @@ All of these are free. Run no paid job.
    again: `chat` returns once its self-test passes.
 3. **Orchestrator restart.** When every app shows `capacity_used` 0, restart the
    `livepeer-orch` container through the Portainer API. That is a container restart: no
-   redeploy and no image pull. Its image ID must not change, and every app must return by
+   redeploy and no image pull. Portainer here has no container routes of its own; use its
+   Docker proxy, `POST /endpoints/<id>/docker/containers/<container>/restart`. Its image ID must not change, and every app must return by
    name without touching a runner. Record how long it takes.
 4. **Settled.** After 15 minutes no container has restarted, and GPU memory is unchanged.
 
@@ -201,9 +201,24 @@ swap the voice agent's image and undo step 1.
 
 ## 7. Record of changes
 
-| Step | Time (UTC) | Before | After | Checks | By |
-| --- | --- | --- | --- | --- | --- |
-| 1. voice-llm | | | | | |
-| 2. voice agent | | | | | |
-| 3. chat | | | | | |
-| Tests | | | | | |
+Deployed on 2026-12-15 by Systems Engineer 1, from `4ee87dec`. "Listing" is the
+orchestrator's public `/discovery`, also watched from outside every 10 seconds.
+
+| Step | Time (UTC) | Before | After | Checks |
+| --- | --- | --- | --- | --- |
+| 0. Back up | 05:36 | Checkout at `53c374ae`, no tracked changes | Backups in the record folder; `4ee87dec` in its own folder | Fetched by exact commit |
+| 1. `voice-llm` | 05:41:55 | vLLM 0.11.0, image `ee2917e260bb`, up since 27 Nov | vLLM 0.32.0, image `bd8a5d7a8774`; `voice-llm-ready` added | Same model folder and GPU; no requests since 10 Dec; ready; 8,108 MiB (limit 10,042) |
+| 2. Voice agent | 05:44:13 | Image `8db6c10ec9a3`, replies from `Qwen4-35B-A3B` | Same image, replies from `qwen2.5-7b-instruct` | Only the LLM settings changed; no call open; back on the listing in about 30 s |
+| 3. `chat` | 05:44:56 | Not offered, 21 apps listed | 0.00012 USD, unit `fixed`, capacity 4, 22 apps listed | Only `chat` was added |
+
+| Test | Time (UTC) | Result |
+| --- | --- | --- |
+| Real replies | by 05:45:43 | Passed: a chat reply and a tool call |
+| Hide and return | 05:45:55 to 05:46:15 | Passed: `chat` left the listing and returned, the other 21 stayed |
+| Orchestrator restart | 05:47:15 | Passed: image unchanged (`b13bc6179509`), all 22 apps back by 05:47:37 |
+| Settled | 05:47:37 to 06:14:46 | **Not confirmed.** The listing held all 22 apps, but restart counts and GPU memory on the host were not read |
+
+Differences from the runbook: step 1 ran in the background because of the image download,
+and the tool call was sent twice because the first request was malformed.
+
+Not tested: a spoken call on the new model, and a paid chat through the network.
