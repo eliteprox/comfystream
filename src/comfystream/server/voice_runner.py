@@ -16,6 +16,7 @@ unchanged once it points at the reserved session URL instead of api.openai.com:
   DELETE /realtime/{session}   hang up either kind of call
   GET  /status     engines, capacity, active sessions
   GET  /healthz
+  GET  /openapi.json   the OpenAPI document for these routes and the events
 
 WebRTC: one audio track each way (mic in, agent speech out at 48 kHz), and the
 client-created ``oai-events`` data channel carries the JSON events. Media flows
@@ -67,6 +68,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 
+from comfystream.openapi.voice import voice_document
 from comfystream.voice.agent import (
     DEFAULT_INSTRUCTIONS,
     EventError,
@@ -607,6 +609,11 @@ async def _handle_healthz(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "app": settings.app_id, "available": settings.capacity - _occupied(app)})
 
 
+async def _handle_openapi(request: web.Request) -> web.Response:
+    engines: Engines = request.app["engines"]
+    return web.json_response(voice_document(engines.tts.voices()))
+
+
 async def _sweeper(app: web.Application) -> None:
     while True:
         await asyncio.sleep(PENDING_SWEEP_S)
@@ -656,6 +663,7 @@ def build_app(
     app.router.add_delete("/realtime/{session_id}", _handle_hangup)
     app.router.add_get("/status", _handle_status)
     app.router.add_get("/healthz", _handle_healthz)
+    app.router.add_get("/openapi.json", _handle_openapi)
     app.router.add_route("OPTIONS", "/{tail:.*}", _handle_healthz)
     return app
 
