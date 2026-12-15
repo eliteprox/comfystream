@@ -216,9 +216,11 @@ orchestrator's public `/discovery`, also watched from outside every 10 seconds.
 | Real replies | by 05:45:43 | Passed: a chat reply and a tool call |
 | Hide and return | 05:45:55 to 05:46:15 | Passed: `chat` left the listing and returned, the other 21 stayed |
 | Orchestrator restart | 05:47:15 | Passed: image unchanged (`b13bc6179509`), all 22 apps back by 05:47:37 |
-| Settled | 05:47:37 to 06:14:46 | **Not confirmed.** The listing held all 22 apps, but restart counts and GPU memory on the host were not read |
+| Settled | 05:47:37 to 06:35:45 | **Not confirmed.** The listing held all 22 apps, but restart counts and GPU memory on the host were not read |
 
 Differences from the runbook: step 1 ran in the background because of the image download,
 and the tool call was sent twice because the first request was malformed.
 
-Not tested: a spoken call on the new model, and a paid chat through the network.
+The owner made a spoken call on the new model afterwards, and it worked.
+
+Not tested: a paid chat through the network.
