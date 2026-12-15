@@ -1,5 +1,6 @@
 # How voice-llm (docker-compose.voice-runner.yml) is offered on the network as `chat`.
-# Regenerate runners-block.toml after a change: runner-contract block runner.toml
+# voice-llm-ready tests it and voice-llm-register registers it, both from this file:
+# restart them after a change.
 
 [runner]
 id = "eliteprd1-qwen25-7b"

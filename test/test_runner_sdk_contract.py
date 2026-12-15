@@ -15,6 +15,7 @@ from livepeer_gateway.live_runner import register_runner
         "comfystream.realtime.worker",
         "comfystream.server.live_runner",
         "comfystream.server.ffmpeg_runner",
+        "comfystream.server.manifest_runner",
     ],
 )
 def test_registration_keywords_match_installed_sdk(module):

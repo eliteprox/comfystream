@@ -6,8 +6,8 @@
 # Builds on the deployed live-runner image (COMFYSTREAM_LIVE_RUNNER_IMAGE).
 # Set VOICE_LLM_URL / VOICE_LLM_MODEL to use another LLM.
 #
-# voice-llm has two users: the voice agent calls it directly on loopback, and the
-# orchestrator offers it on the network as the `chat` app (configs/voice-llm/).
+# voice-llm has two users: the voice agent calls it directly on loopback, and
+# voice-llm-register offers it on the network as the `chat` app (configs/voice-llm/).
 # Changing its image, model, context or tool parser changes what the network is
 # told, so update configs/voice-llm/runner.toml with it.
 #
@@ -92,6 +92,35 @@ services:
         --requirement /config/readiness-requirements.txt &&
         exec python -m livepeer_runner_contract ready --manifest /config/runner.toml
         --engine-health http://127.0.0.1:8000/health --listen 127.0.0.1:18201
+
+  # Registers voice-llm with the orchestrator as `chat` while voice-llm-ready answers 200.
+  # It carries no traffic. Stopping it withdraws the app and leaves voice-llm alone.
+  voice-llm-register:
+    image: python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753
+    container_name: voice-llm-register
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    tmpfs: ["/tmp:exec"]
+    environment:
+      - HOME=/tmp
+      - PYTHONPATH=/app:/tmp/packages
+      - PYTHONDONTWRITEBYTECODE=1
+      - PIP_DISABLE_PIP_VERSION_CHECK=1
+      - PIP_ROOT_USER_ACTION=ignore
+      - LIVEPEER_ORCH_URL=${LIVEPEER_ORCH_URL:-https://ai1.eliteencoder.net:8936}
+      - LIVEPEER_ORCH_SECRET=${LIVEPEER_ORCH_SECRET:?set LIVEPEER_ORCH_SECRET}
+    volumes:
+      - ./configs/voice-llm:/config:ro
+      - ./src/comfystream:/app/comfystream:ro
+    depends_on: [voice-llm-ready]
+    command:
+      - sh
+      - -c
+      - >-
+        pip install --quiet --no-cache-dir --no-deps --target /tmp/packages
+        --requirement /config/registration-requirements.txt &&
+        exec python -m comfystream.server.manifest_runner --manifest /config/runner.toml
 
   comfystream-voice-runner:
     build:
