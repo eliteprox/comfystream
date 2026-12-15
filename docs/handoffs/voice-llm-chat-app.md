@@ -221,6 +221,5 @@ orchestrator's public `/discovery`, also watched from outside every 10 seconds.
 Differences from the runbook: step 1 ran in the background because of the image download,
 and the tool call was sent twice because the first request was malformed.
 
-The owner made a spoken call on the new model afterwards, and it worked.
-
-Not tested: a paid chat through the network.
+Afterwards the owner made a spoken call on the new model, and it worked. Two paid chats
+through the network, at 06:38, were answered in under 3 seconds and charged 0.00012 USD each.
