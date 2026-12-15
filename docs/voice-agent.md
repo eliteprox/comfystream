@@ -167,9 +167,30 @@ python -m comfystream.server.voice_runner --orchestrator "" \
 
 # Docker, registered with the orchestrator:
 docker compose -f docker-compose.live-runner.yml build
-VOICE_LLM_MODEL=Qwen/Qwen2.5-7B-Instruct LIVEPEER_ORCH_SECRET=... \
+LIVEPEER_ORCH_SECRET=... \
   docker compose -f docker-compose.voice-runner.yml up -d --build
 ```
+
+## The shared LLM
+
+The compose file runs one vLLM server, `voice-llm` (Qwen2.5-7B), with two users:
+
+- **The voice agent** calls it directly at `http://127.0.0.1:8000/v1`. These calls
+  stay on the host and cost nothing on the network.
+- **The network** reaches it as the app `chat`, through the orchestrator, at a
+  fixed price per reply. Add `configs/voice-llm/runners-block.toml` to the
+  orchestrator's `RunnerConfig` file, and allow `127.0.0.1:8000` in `RunnerGrants`
+  and `127.0.0.1:18201` in `HealthGrants`. The orchestrator reads that file only
+  when it starts. It lists the app while `voice-llm-ready`, the live runner
+  standard's health check, reports that real replies work.
+
+The orchestrator sends at most 4 network chats at once and the server runs 8
+replies at once, so a voice call doesn't wait in line behind network chats. They
+do share the GPU, so a busy server answers more slowly.
+
+`runners-block.toml` is generated from `runner.toml`. After changing the server's
+image, model, context or tool parser, update `runner.toml` and regenerate it with
+the live runner standard's `runner-contract block`.
 
 ## Network
 
