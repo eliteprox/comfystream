@@ -54,6 +54,25 @@ from comfystream.voice.engines import (
     ToolCall,
     resample_pcm,
 )
+from comfystream.voice.protocol import (
+    AUDIO_FORMATS,
+    CLIENT_TEXT_PARTS,
+    LANGUAGE_PATTERN,
+    MAX_INSTRUCTIONS_CHARS,
+    MAX_ITEM_ID_CHARS,
+    MAX_OUTPUT_TOKENS_RANGE,
+    MAX_TOOLS,
+    MESSAGE_ROLES,
+    MODALITIES,
+    SPEED_RANGE,
+    TEMPERATURE_RANGE,
+    TOOL_CHOICES,
+    TOOL_NAME_PATTERN,
+    TRANSPORTS,
+    VAD_PREFIX_PADDING_MS_RANGE,
+    VAD_SILENCE_DURATION_MS_RANGE,
+    VAD_THRESHOLD_RANGE,
+)
 from comfystream.voice.vad import ServerVad, TurnDetection
 
 log = logging.getLogger("comfystream.voice.agent")
@@ -62,12 +81,6 @@ DEFAULT_INSTRUCTIONS = (
     "You are a helpful voice assistant. Your replies are spoken aloud, so keep them "
     "short and conversational and never use markdown, lists or emoji."
 )
-MODALITIES = ("audio", "text")
-TRANSPORTS = ("webrtc", "websocket")
-AUDIO_FORMATS = ("pcm16",)
-TOOL_CHOICES = ("auto", "none", "required")
-MAX_INSTRUCTIONS_CHARS = 16000
-MAX_TOOLS = 64
 SENTENCE_END = re.compile(r"(?<=[.!?;:])\s+|\n+")
 # Long unpunctuated runs are spoken at the last comma/space past this length.
 SOFT_CHUNK_CHARS = 160
@@ -147,10 +160,13 @@ def _turn_detection(raw: Any, current: TurnDetection | None) -> TurnDetection | 
     base = current or TurnDetection()
     out = base
     if "threshold" in raw:
-        out = replace(out, threshold=_number(raw, "threshold", 0.0, 1.0))
-    for key, high in (("prefix_padding_ms", 2000), ("silence_duration_ms", 5000)):
+        out = replace(out, threshold=_number(raw, "threshold", *VAD_THRESHOLD_RANGE))
+    for key, limits in (
+        ("prefix_padding_ms", VAD_PREFIX_PADDING_MS_RANGE),
+        ("silence_duration_ms", VAD_SILENCE_DURATION_MS_RANGE),
+    ):
         if key in raw:
-            out = replace(out, **{key: int(_number(raw, key, 0, high))})
+            out = replace(out, **{key: int(_number(raw, key, *limits))})
     for key in ("create_response", "interrupt_response"):
         if key in raw:
             if not isinstance(raw[key], bool):
@@ -167,8 +183,8 @@ def _tools(raw: Any) -> tuple[dict[str, Any], ...]:
         if not isinstance(tool, dict) or tool.get("type", "function") != "function":
             raise EventError("invalid_value", "only function tools are supported", f"tools[{index}]")
         name = tool.get("name")
-        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
-            raise EventError("invalid_value", "tool name must match [A-Za-z0-9_-]{1,64}", f"tools[{index}].name")
+        if not isinstance(name, str) or not re.fullmatch(TOOL_NAME_PATTERN, name):
+            raise EventError("invalid_value", f"tool name must match {TOOL_NAME_PATTERN}", f"tools[{index}].name")
         parameters = tool.get("parameters", {"type": "object", "properties": {}})
         if not isinstance(parameters, dict):
             raise EventError("invalid_value", "tool parameters must be a JSON schema object", f"tools[{index}].parameters")
@@ -223,7 +239,7 @@ def apply_session_update(
         if not isinstance(value, dict):
             raise EventError("invalid_value", "input_audio_transcription must be an object", "input_audio_transcription")
         language = value.get("language")
-        if language is not None and (not isinstance(language, str) or not re.fullmatch(r"[a-z]{2,3}", language)):
+        if language is not None and (not isinstance(language, str) or not re.fullmatch(LANGUAGE_PATTERN, language)):
             raise EventError("invalid_value", "language must be an ISO-639-1 code", "input_audio_transcription.language")
         out = replace(out, transcription_language=language)
     if "tools" in raw:
@@ -231,16 +247,16 @@ def apply_session_update(
     if "tool_choice" in raw:
         out = replace(out, tool_choice=_tool_choice(raw["tool_choice"]))
     if "temperature" in raw:
-        out = replace(out, temperature=_number(raw, "temperature", 0.0, 2.0))
+        out = replace(out, temperature=_number(raw, "temperature", *TEMPERATURE_RANGE))
     if "speed" in raw:
-        out = replace(out, speed=_number(raw, "speed", 0.25, 4.0))
+        out = replace(out, speed=_number(raw, "speed", *SPEED_RANGE))
     if "max_response_output_tokens" in raw or "max_output_tokens" in raw:
         key = "max_response_output_tokens" if "max_response_output_tokens" in raw else "max_output_tokens"
         value = raw[key]
         if value == "inf" or value is None:
             out = replace(out, max_output_tokens=None)
         else:
-            out = replace(out, max_output_tokens=int(_number(raw, key, 1, 32768)))
+            out = replace(out, max_output_tokens=int(_number(raw, key, *MAX_OUTPUT_TOKENS_RANGE)))
     return out
 
 
@@ -462,20 +478,20 @@ class RealtimeAgentSession:
             "type": kind,
             "status": "completed",
         }
-        if not isinstance(item["id"], str) or len(item["id"]) > 64:
-            raise EventError("invalid_value", "item.id must be a string of at most 64 characters", "item.id")
+        if not isinstance(item["id"], str) or len(item["id"]) > MAX_ITEM_ID_CHARS:
+            raise EventError("invalid_value", f"item.id must be a string of at most {MAX_ITEM_ID_CHARS} characters", "item.id")
         if any(existing["id"] == item["id"] for existing in self.items):
             raise EventError("duplicate_item_id", f"item {item['id']} already exists", "item.id")
         if kind == "message":
             role = raw.get("role")
-            if role not in ("user", "assistant", "system"):
+            if role not in MESSAGE_ROLES:
                 raise EventError("invalid_value", "role must be user, assistant or system", "item.role")
             content = raw.get("content")
             if not isinstance(content, list) or not content:
                 raise EventError("invalid_value", "content must be a non-empty list", "item.content")
             parts = []
             for part in content:
-                if not isinstance(part, dict) or part.get("type") not in ("input_text", "text") or not isinstance(part.get("text"), str):
+                if not isinstance(part, dict) or part.get("type") not in CLIENT_TEXT_PARTS or not isinstance(part.get("text"), str):
                     raise EventError("invalid_value", "content parts must be input_text or text", "item.content")
                 parts.append({"type": part["type"], "text": part["text"]})
             item.update(role=role, content=parts)
