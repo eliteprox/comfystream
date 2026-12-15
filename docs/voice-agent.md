@@ -30,6 +30,7 @@ assistant item ◀─ OpenAI-compatible chat (streamed, tools) ─▶ sentence c
 | `GET /realtime` | WebSocket upgrade. `Authorization: Bearer <client_secret>`, or the subprotocol `openai-insecure-api-key.<client_secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade. |
 | `DELETE /realtime/{session}` | Hang up either kind of call. |
 | `GET /status`, `GET /healthz` | Engines, voices, capacity, `transports`, per-session stats (including each call's `transport`). `GET /healthz` is the keepalive path. |
+| `GET /openapi.json` | The OpenAPI 3.1 document for these routes and every event, with this runner's voices. |
 
 The client secret is single-use (spent even by a failed attempt), lasts
 `--secret-ttl` seconds, and is bound to the minting `Livepeer-Session-Id`. The
@@ -92,29 +93,12 @@ session for 80 s.
 
 ## Events
 
-The client sends:
-- `session.update`
-- `input_audio_buffer.append` (WebSocket only), `.commit` and `.clear`
-- `output_audio_buffer.clear` (WebRTC only)
-- `conversation.item.create`, `.delete`, `.retrieve` and `.truncate`
-- `response.create` (accepts per-response overrides) and `response.cancel`
-
-The server sends:
-- `session.created` and `.updated`
-- `input_audio_buffer.speech_started`, `.speech_stopped` and `.committed`
-- `conversation.item.created` and `.deleted`
-- `conversation.item.input_audio_transcription.completed` and `.failed`
-- `response.created`
-- `response.output_item.added` and `.done`
-- `response.content_part.added` and `.done`
-- `response.audio_transcript.delta` and `.done`
-- `response.text.delta` and `.done`
-- `response.audio.delta` (WebSocket only) and `response.audio.done`
-- `response.function_call_arguments.done`
-- `response.done`
-- `conversation.item.truncated`
-- `output_audio_buffer.started`, `.stopped` and `.cleared` (WebRTC only)
-- `error`
+Every event and its fields are in the runner's OpenAPI document, as
+`ClientEvent` (what the client sends) and `ServerEvent` (what the runner sends).
+Read it at `GET /openapi.json`, or in the `CLIENT_EVENTS` and `SERVER_EVENTS`
+tables of `src/comfystream/openapi/voice.py`. The document also gives the limits
+on session settings. It and the runner both take them from
+`src/comfystream/voice/protocol.py`.
 
 How audio moves depends on the transport:
 
@@ -216,3 +200,9 @@ comma-separated URLs. The runner returns the same list to clients in the
   WebSocket, plus upgrade auth and hangup. A WebRTC call with no deadline that
   ends on hangup, orchestrator release or peer close; the paid-session stop and
   its origin check; and the SDK's stop call against a local route.
+- `test/test_voice_openapi.py`: the OpenAPI document against the runner. Its
+  operations are the app's routes, its events are the ones the agent handles and
+  sends, real events and HTTP answers match their schemas with no extra fields,
+  and the runner accepts the session settings it allows and refuses those
+  outside its limits. Adding a route, an event or a field without documenting it
+  fails here.

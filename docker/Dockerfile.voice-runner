@@ -27,6 +27,7 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
 # or /opt/migration-source/src), so place the new modules next to whichever
 # package the interpreter actually imports.
 COPY src/comfystream/voice /tmp/voice-src/voice
+COPY src/comfystream/openapi /tmp/voice-src/openapi
 COPY src/comfystream/server/voice_runner.py /tmp/voice-src/voice_runner.py
 COPY docker/entrypoint.sh /workspace/comfystream/docker/entrypoint.sh
 RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
@@ -35,6 +36,7 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && PKG="$(python -c "import comfystream, os; print(os.path.dirname(comfystream.__file__) if comfystream.__file__ else list(comfystream.__path__)[0])")" \
   && echo "comfystream package: ${PKG}" \
   && rm -rf "${PKG}/voice" && cp -r /tmp/voice-src/voice "${PKG}/voice" \
+  && rm -rf "${PKG}/openapi" && cp -r /tmp/voice-src/openapi "${PKG}/openapi" \
   && cp /tmp/voice-src/voice_runner.py "${PKG}/server/voice_runner.py" \
   && rm -rf /tmp/voice-src \
   && chmod +x /workspace/comfystream/docker/entrypoint.sh \
