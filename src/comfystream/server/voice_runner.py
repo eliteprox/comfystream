@@ -83,26 +83,27 @@ from comfystream.voice.engines import (
     SpeechToText,
     TextToSpeech,
 )
+from comfystream.voice.protocol import (
+    EVENTS_CHANNEL,
+    MAX_SDP_BYTES,
+    MAX_WS_MESSAGE_BYTES,
+    SECRET_QUERY,
+    TRANSPORTS,
+    WS_PROTOCOL,
+    WS_SECRET_PROTOCOL,
+)
 
 log = logging.getLogger("comfystream-voice-runner")
 
 DEFAULT_APP_ID = "live/voice-agent"
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8996
-EVENTS_CHANNEL = "oai-events"
-MAX_SDP_BYTES = 64 * 1024
 # Livepeer payment tickets exceed aiohttp's default 8190-byte header limit.
 HEADER_LIMIT_BYTES = 262144
 PENDING_SWEEP_S = 5.0
 WARMUP_TEXT = "Ready."
-TRANSPORTS = ["webrtc", "websocket"]
 # Pings keep idle proxies from cutting a quiet call and detect a dead caller.
 WS_HEARTBEAT_S = 20.0
-# One event per frame; 4 MiB of base64 holds about 65 s of 24 kHz PCM16 in one append.
-MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024
-# OpenAI's browser WebSocket clients pass the key as a subprotocol.
-WS_SECRET_PROTOCOL = "openai-insecure-api-key."
-SECRET_QUERY = "client_secret"
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,7 +480,7 @@ async def _handle_realtime_ws(request: web.Request) -> web.StreamResponse:
     app = request.app
     engines: Engines = app["engines"]
     ws = web.WebSocketResponse(
-        protocols=("realtime",), heartbeat=WS_HEARTBEAT_S, max_msg_size=MAX_WS_MESSAGE_BYTES
+        protocols=(WS_PROTOCOL,), heartbeat=WS_HEARTBEAT_S, max_msg_size=MAX_WS_MESSAGE_BYTES
     )
     if not ws.can_prepare(request).ok:
         return _error(426, "upgrade_required", "GET /realtime is a WebSocket upgrade; POST an SDP offer for WebRTC")
