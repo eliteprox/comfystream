@@ -68,6 +68,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 
+from comfystream.openapi.common import openapi_link
 from comfystream.openapi.voice import voice_document
 from comfystream.voice.agent import (
     DEFAULT_INSTRUCTIONS,
@@ -688,6 +689,11 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--orchSecret", default=env("LIVEPEER_ORCH_SECRET", ""))
     parser.add_argument("--runner-url", default=env("LIVEPEER_RUNNER_URL", f"http://127.0.0.1:{DEFAULT_PORT}"))
     parser.add_argument("--app-id", default=env("LIVEPEER_APP_ID", DEFAULT_APP_ID))
+    parser.add_argument(
+        "--openapi-url",
+        default=env("VOICE_OPENAPI_URL", ""),
+        help="Published address of this app's OpenAPI document, advertised in discovery.",
+    )
     parser.add_argument("--host", default=env("VOICE_RUNNER_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=int(env("VOICE_RUNNER_PORT", str(DEFAULT_PORT))))
     parser.add_argument("--price", type=float, default=float(env("VOICE_RUNNER_PRICE", "0.001")), help="USD per hour.")
@@ -730,6 +736,7 @@ async def _warmup(engines: Engines, voice: str) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     args = _parse_args()
+    published_document = openapi_link(args.openapi_url)
     if not args.llm_model:
         raise SystemExit("--llm-model / VOICE_LLM_MODEL is required (model served at --llm-url)")
     stt = FasterWhisperSTT(args.stt_model, device=args.stt_device, compute_type=args.stt_compute_type)
@@ -803,6 +810,7 @@ def main() -> None:
             metadata=metadata,
             gpu=pinned_gpu(),
             on_session_release=_release,  # Livepeer: 2
+            **published_document,
         )
         log.info(
             "registered app=%s runner_id=%s orchestrator=%s runner_url=%s",

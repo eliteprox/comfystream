@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+from urllib.parse import urlsplit
 
 Schema = dict[str, Any]
 
@@ -29,6 +30,7 @@ def document(
     description: str,
     paths: Mapping[str, Any],
     schemas: Mapping[str, Schema],
+    servers: Sequence[Mapping[str, Any]] = SERVERS,
     security_schemes: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     components: dict[str, Any] = {"schemas": dict(schemas)}
@@ -37,10 +39,23 @@ def document(
     return {
         "openapi": "3.1.0",
         "info": {"title": title, "version": version, "description": description},
-        "servers": SERVERS,
+        "servers": list(servers),
         "paths": dict(paths),
         "components": components,
     }
+
+
+def openapi_link(url: str) -> dict[str, str]:
+    """``register_runner``'s option that advertises a published document, or nothing for no URL.
+
+    An SDK older than the option refuses it by name, so a runner with no URL works with any SDK.
+    """
+    if not url:
+        return {}
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("The OpenAPI document's address must be a public https URL")
+    return {"openapi_url": url}
 
 
 def ref(name: str) -> Schema:

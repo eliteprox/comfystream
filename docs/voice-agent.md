@@ -155,6 +155,24 @@ LIVEPEER_ORCH_SECRET=... \
   docker compose -f docker-compose.voice-runner.yml up -d --build
 ```
 
+## Advertise the OpenAPI document
+
+Discovery can carry the address of an app's OpenAPI document (`openapi_url`, livepeer/node
+v1.0.11 and later), and a client can use it to tell what a runner serves before paying for a
+call. The runner listens on loopback, so the address has to be a published copy:
+
+1. Tag the commit the image is built from: `git tag openapi-$(git rev-parse HEAD)`, and push the
+   tag. The `Publish OpenAPI documents` workflow makes a release of that name with one file for
+   each app: `voice-agent.openapi.json` and one for each catalog model. The published voice
+   document lists no voices, because they depend on the deployment; `GET /status` has them.
+2. Set `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
+   `openapi_url` on a model in the [catalog deployment](capability-platform.md). The address must
+   be https.
+3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
+   stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
+
+`python -m comfystream.openapi OUT` writes the same files locally.
+
 ## The shared LLM
 
 The compose file runs one vLLM server, `voice-llm` (Qwen2.5-7B), with two users:
