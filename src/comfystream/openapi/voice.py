@@ -739,17 +739,17 @@ SERVER_EVENTS: Events = {
     ),
     "output_audio_buffer.started": (
         "WebRTC only. Speech started playing.",
-        {"response_id": NULLABLE_STRING},
+        {"response_id": STRING},
         (),
     ),
     "output_audio_buffer.stopped": (
         "WebRTC only. Speech finished playing.",
-        {"response_id": NULLABLE_STRING},
+        {"response_id": STRING},
         (),
     ),
     "output_audio_buffer.cleared": (
         "WebRTC only. Speech was cut off.",
-        {"response_id": NULLABLE_STRING},
+        {"response_id": STRING},
         (),
     ),
     "error": (

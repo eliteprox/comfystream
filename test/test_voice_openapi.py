@@ -57,6 +57,17 @@ def _named(name, document=DOCUMENT):
     return _validator({"$ref": f"#/components/schemas/{name}"}, document)
 
 
+def _openai_schema():
+    """What OpenAI's own client says a server event is, where that client is installed."""
+    try:
+        from openai.types.realtime import RealtimeServerEvent
+        from pydantic import TypeAdapter
+    except ImportError:
+        return None
+    return TypeAdapter(RealtimeServerEvent)
+
+
+OPENAI = _openai_schema()
 STRICT = {"components": _strict(DOCUMENT["components"])}
 SETTINGS = _named("SessionSettings")
 REPLY = _named("ResponseSettings")
@@ -128,6 +139,8 @@ class _Call:
     def _receive(self, event):
         event = json.loads(json.dumps(event))  # the agent changes its items afterwards
         _named("ServerEvent", STRICT).validate(event)
+        if OPENAI is not None:
+            OPENAI.validate_python(event)
         self.received.append(event)
 
     async def send(self, kind, **fields):

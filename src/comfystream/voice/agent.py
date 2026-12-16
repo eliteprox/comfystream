@@ -239,8 +239,8 @@ class RealtimeAgentSession:
         self.output: AudioOutput
         if transport == "webrtc":
             self.output = SpeechTrack(
-                on_started=lambda: self.emit("output_audio_buffer.started", response_id=self._last_response_id),
-                on_stopped=lambda: self.emit("output_audio_buffer.stopped", response_id=self._last_response_id),
+                on_started=lambda: self.emit("output_audio_buffer.started", response_id=self._speaking_for),
+                on_stopped=lambda: self.emit("output_audio_buffer.stopped", response_id=self._speaking_for),
             )
         else:
             self.output = PlaybackClock()
@@ -251,7 +251,8 @@ class RealtimeAgentSession:
         # The conversation's reply in progress, and the ones outside it by id.
         self.response: ActiveResponse | None = None
         self._side: dict[str, ActiveResponse] = {}
-        self._last_response_id: str | None = None
+        # The reply whose speech was queued last, which output_audio_buffer events name.
+        self._speaking_for: str | None = None
         # The item the speech being heard will become.
         self._speech_item_id: str | None = None
         # Transcriptions under way by item, one at a time.
@@ -457,7 +458,8 @@ class RealtimeAgentSession:
                     "output_audio_buffer.clear is WebRTC-only; stop playback on the client and send conversation.item.truncate",
                 )
             self.output.clear()
-            self.emit("output_audio_buffer.cleared", response_id=self._last_response_id)
+            if self._speaking_for is not None:  # else nothing was ever spoken
+                self.emit("output_audio_buffer.cleared", response_id=self._speaking_for)
         elif kind == "conversation.item.create":
             item, clips = self._client_item(event.get("item"))
             if any(existing["id"] == item["id"] for existing in self.items):
@@ -659,7 +661,7 @@ class RealtimeAgentSession:
 
     def _silence(self) -> None:
         if self.output.clear() and self.transport == "webrtc":
-            self.emit("output_audio_buffer.cleared", response_id=self._last_response_id)
+            self.emit("output_audio_buffer.cleared", response_id=self._speaking_for)
 
     async def _cancel(self, response: ActiveResponse, reason: str) -> None:
         if response is self.response:
@@ -696,7 +698,6 @@ class RealtimeAgentSession:
         )
         if request.in_conversation:
             self.response = response
-            self._last_response_id = response.response_id
         else:
             self._side[response.response_id] = response
         self.stats["responses"] += 1
@@ -908,6 +909,7 @@ class RealtimeAgentSession:
             # this drops the chunk instead of queueing (or sending) stale speech.
             if response.status != "in_progress":
                 return
+            self._speaking_for = response.response_id
             self.output.push(pcm)
             if response.request.in_conversation:
                 self._spoken.setdefault(message["id"], []).append((chunk, int(pcm.size * 1000 / OUTPUT_RATE)))

@@ -897,3 +897,23 @@ def test_a_reply_stopped_by_its_token_limit_is_incomplete():
         assert done["output"][0]["status"] == "incomplete"
 
     asyncio.run(run())
+
+
+def test_playback_events_name_the_reply_that_speaks():
+    async def run():
+        llm = ScriptedLLM([[LlmDelta(text="Aside.")]])
+        session, events = make_session(FakeSTT([]), llm)
+        await session.handle_event({"type": "output_audio_buffer.clear"})
+        assert events == []  # nothing was ever spoken
+        await session.handle_event({"type": "response.create", "response": {"conversation": "none"}})
+        await settle(session)
+        for _ in range(100):
+            if events[-1]["type"] == "response.done":
+                break
+            await asyncio.sleep(0.01)
+        session.track.next_chunk()
+        started = events[-1]
+        assert started["type"] == "output_audio_buffer.started"
+        assert started["response_id"] == events[0]["response"]["id"]
+
+    asyncio.run(run())
