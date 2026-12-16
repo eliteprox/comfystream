@@ -72,6 +72,17 @@ def test_renderer_rejects_model_name_app_ids():
         renderer.render(value)
 
 
+def test_renderer_passes_a_model_s_published_document_and_refuses_one_callers_cannot_reach():
+    value = inventory()
+    link = "https://docs.example/flux-image.openapi.json"
+    value["models"]["flux-image"]["openapi_url"] = link
+    _, deployment = renderer.render(value)
+    assert deployment["models"]["flux-image"]["openapi_url"] == link
+    value["models"]["flux-image"]["openapi_url"] = "http://127.0.0.1:8993/openapi.json"
+    with pytest.raises(ValueError, match="public https"):
+        renderer.render(value)
+
+
 def test_renderer_rejects_implicit_fal_advertising():
     value = inventory()
     service = {
