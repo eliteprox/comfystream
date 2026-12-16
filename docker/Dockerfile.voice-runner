@@ -1,11 +1,12 @@
 # Voice-agent live-runner: OpenAI Realtime-compatible WebRTC on Livepeer.
 #
 # Thin overlay on the live-runner image, which already ships aiortc,
-# faster-whisper (CTranslate2, CUDA 12 + cuDNN 9), onnxruntime and the pinned
-# livepeer-gateway fork. Adds Kokoro TTS and the voice package.
+# faster-whisper (CTranslate2, CUDA 12 + cuDNN 9) and onnxruntime. Adds Kokoro
+# TTS, the voice package and the livepeer-gateway SDK that pyproject.toml pins:
+# the base's own SDK is the live runner's, and may be older.
 #
-#   docker compose -f docker-compose.voice-runner.yml up -d --build
-ARG BASE_IMAGE=comfystream-live:d90eae9
+# Build with scripts/build_capability_runtime.py --role voice (docs/deploy-voice-agent.md).
+ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
 ARG KOKORO_ONNX_VERSION=0.6.1
@@ -22,6 +23,14 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && echo "${KOKORO_MODEL_SHA256}  /workspace/models/kokoro/kokoro-v1.0.onnx" | sha256sum -c - \
   && echo "${KOKORO_VOICES_SHA256}  /workspace/models/kokoro/voices-v1.0.bin" | sha256sum -c - \
   && python -c "import aiortc, faster_whisper, kokoro_onnx, livepeer_gateway"'
+
+COPY pyproject.toml /tmp/pyproject.toml
+RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
+  && conda activate comfystream \
+  && SDK="$(python -c "import tomllib; d = tomllib.load(open(\"/tmp/pyproject.toml\", \"rb\")); print(next(r for r in d[\"project\"][\"optional-dependencies\"][\"live-runner\"] if r.startswith(\"livepeer-gateway\")))")" \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" --no-deps "$SDK" \
+  && rm /tmp/pyproject.toml \
+  && python -c "import inspect; from livepeer_gateway.live_runner import register_runner as r; assert \"openapi_url\" in inspect.signature(r).parameters"'
 
 # Base images install comfystream at different roots (/workspace/comfystream/src
 # or /opt/migration-source/src), so place the new modules next to whichever
@@ -41,6 +50,12 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && rm -rf /tmp/voice-src \
   && chmod +x /workspace/comfystream/docker/entrypoint.sh \
   && python -c "import comfystream.server.voice_runner, comfystream.realtime.gpu"'
+
+ARG SOURCE_REVISION
+ARG SOURCE_ARCHIVE_SHA256
+RUN test ${#SOURCE_REVISION} -eq 40
+LABEL org.opencontainers.image.revision=${SOURCE_REVISION} \
+    net.eliteencoder.source-archive-sha256=${SOURCE_ARCHIVE_SHA256}
 
 EXPOSE 8996
 

@@ -9,17 +9,28 @@ import tarfile
 import tempfile
 from pathlib import Path
 
+CONDA = "/workspace/miniconda3/envs/comfystream"
+# Role: its Dockerfile, and the Python environment its usual base image has.
+ROLES = {
+    "catalog": ("Dockerfile.capability-runtime", "/opt/venv"),
+    "live": ("Dockerfile.capability-runtime", "/opt/venv"),
+    "ffmpeg": ("Dockerfile.capability-runtime", "/opt/venv"),
+    "swarm": ("Dockerfile.swarm-contract", "/usr/local"),
+    "voice": ("Dockerfile.voice-runner", CONDA),
+}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-image", required=True)
-    parser.add_argument("--role", choices=("catalog", "live", "ffmpeg", "swarm"), required=True)
+    parser.add_argument("--role", choices=tuple(ROLES), required=True)
     parser.add_argument("--venv")
     parser.add_argument("--uv-bin", default="uv")
     parser.add_argument("--tag", required=True)
     parser.add_argument("--record", type=Path, required=True)
     args = parser.parse_args()
-    venv = args.venv or ("/usr/local" if args.role == "swarm" else "/opt/venv")
+    dockerfile, default_venv = ROLES[args.role]
+    venv = args.venv or default_venv
     repo = Path(__file__).resolve().parents[1]
     subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=repo, check=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
@@ -35,9 +46,6 @@ def main():
         context = Path(directory)
         with tarfile.open(fileobj=io.BytesIO(source)) as archive:
             archive.extractall(context, filter="data")
-        dockerfile = (
-            "Dockerfile.swarm-contract" if args.role == "swarm" else "Dockerfile.capability-runtime"
-        )
         subprocess.run(
             [
                 "docker",
