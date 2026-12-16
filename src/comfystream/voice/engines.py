@@ -33,9 +33,11 @@ KOKORO_VOICES = {
     "alloy": "af_alloy",
     "ash": "am_adam",
     "ballad": "bm_george",
+    "cedar": "am_fenrir",
     "coral": "af_heart",
     "echo": "am_echo",
     "fable": "bm_fable",
+    "marin": "af_bella",
     "nova": "af_nova",
     "onyx": "am_onyx",
     "sage": "af_sky",
@@ -72,6 +74,8 @@ class LlmDelta:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
     usage: dict[str, Any] | None = None
+    # Why the model stopped, on the last delta: "length" is the token limit.
+    finish_reason: str | None = None
 
 
 class ChatModel(Protocol):
@@ -275,6 +279,7 @@ class OpenAICompatibleChat:
                 chunk = json.loads(data)
                 delta = LlmDelta(usage=chunk.get("usage"))
                 for choice in chunk.get("choices") or []:
+                    delta.finish_reason = choice.get("finish_reason") or delta.finish_reason
                     message = choice.get("delta") or {}
                     delta.text += message.get("content") or ""
                     for call in message.get("tool_calls") or []:
@@ -285,7 +290,7 @@ class OpenAICompatibleChat:
                         function = call.get("function") or {}
                         slot.name += function.get("name") or ""
                         slot.arguments += function.get("arguments") or ""
-                if delta.text or delta.usage:
+                if delta.text or delta.usage or delta.finish_reason:
                     yield delta
         if pending:
             yield LlmDelta(tool_calls=[pending[index] for index in sorted(pending)])

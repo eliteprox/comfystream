@@ -5,14 +5,17 @@ Registers as a persistent Livepeer app (default ``live/voice-agent``). A
 client that speaks the OpenAI Realtime WebRTC or WebSocket protocol works
 unchanged once it points at the reserved session URL instead of api.openai.com:
 
-  POST /session    mint an ephemeral client secret (body: session config)
-                   -> {"id", "object": "realtime.session", ..., "client_secret":
-                       {"value", "expires_at"}, "ice_servers": [...]}
+  POST /realtime/client_secrets
+                   mint an ephemeral client secret (body: {"session": settings})
+                   -> {"value", "expires_at", "session": {...}, "ice_servers": [...]}
   POST /realtime   WebRTC. Content-Type: application/sdp,
                    Authorization: Bearer <secret> (or ?client_secret=<secret> behind a
                    proxy that drops Authorization); offer SDP in, answer SDP out (201)
   GET  /realtime   WebSocket upgrade. Authorization: Bearer <secret> (servers), or
                    the subprotocol "openai-insecure-api-key.<secret>" (browsers)
+  POST /session    the same for clients of OpenAI's retired beta: flat settings in,
+                   {"id", ..., "client_secret": {"value", "expires_at"}, "ice_servers"}
+                   out, and a call that speaks the beta's event names (voice.beta)
   DELETE /realtime/{session}   hang up either kind of call
   GET  /status     engines, capacity, active sessions
   GET  /healthz
@@ -23,8 +26,9 @@ client-created ``oai-events`` data channel carries the JSON events. Media flows
 directly between the client and this host, so the host must be reachable over
 UDP (public address, or TURN in --ice-servers).
 
-WebSocket: the JSON events and the audio share one connection. Audio is base64
-PCM16 at 24 kHz: ``input_audio_buffer.append`` in, ``response.audio.delta`` out.
+WebSocket: the JSON events and the audio share one connection. Audio is base64, PCM16
+at 24 kHz unless the session says G.711: ``input_audio_buffer.append`` in,
+``response.output_audio.delta`` out.
 The whole call rides the orchestrator's HTTP proxy, so it needs no UDP. Meant
 for server callers; the caller plays the audio and truncates on barge-in.
 
@@ -70,13 +74,8 @@ from aiortc.mediastreams import MediaStreamError
 
 from comfystream.openapi.common import openapi_link
 from comfystream.openapi.voice import voice_document
-from comfystream.voice.agent import (
-    DEFAULT_INSTRUCTIONS,
-    EventError,
-    RealtimeAgentSession,
-    SessionConfig,
-    apply_session_update,
-)
+from comfystream.voice import beta
+from comfystream.voice.agent import RealtimeAgentSession, TurnPolicy
 from comfystream.voice.audio import InboundResampler
 from comfystream.voice.engines import (
     ChatModel,
@@ -91,9 +90,16 @@ from comfystream.voice.protocol import (
     MAX_SDP_BYTES,
     MAX_WS_MESSAGE_BYTES,
     SECRET_QUERY,
+    SECRET_TTL_RANGE,
     TRANSPORTS,
     WS_PROTOCOL,
     WS_SECRET_PROTOCOL,
+)
+from comfystream.voice.settings import (
+    DEFAULT_INSTRUCTIONS,
+    EventError,
+    SessionConfig,
+    apply_session_update,
 )
 
 log = logging.getLogger("comfystream-voice-runner")
@@ -122,12 +128,27 @@ class RunnerSettings:
     control_origins: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class Dialect:
+    """How one call's client and the conversation understand each other."""
+
+    policy: TurnPolicy = TurnPolicy()
+    read: Callable[[Any], Any] = lambda event: event
+    # None for an event this client has no name for.
+    write: Callable[[dict[str, Any]], dict[str, Any] | None] = lambda event: event
+
+
+CURRENT = Dialect()
+BETA = Dialect(beta.POLICY, beta.read_event, beta.write_event)
+
+
 @dataclass(slots=True)
 class PendingSession:
     session_id: str
     config: SessionConfig
     secret: str
     expires_at: float
+    dialect: Dialect
     control_url: str = ""
     token: str = ""
 
@@ -136,6 +157,7 @@ class PendingSession:
 class VoiceCall:
     session_id: str
     agent: RealtimeAgentSession
+    dialect: Dialect = CURRENT
     pc: RTCPeerConnection | None = None
     ws: web.WebSocketResponse | None = None
     channel: Any = None
@@ -149,7 +171,10 @@ class VoiceCall:
     token: str = ""
 
     def send(self, event: dict[str, Any]) -> None:
-        payload = json.dumps(event)
+        said = self.dialect.write(event)
+        if said is None:
+            return
+        payload = json.dumps(said)
         if self.queue is not None:
             self.queue.put_nowait(payload)
         elif self.channel is not None and self.channel.readyState == "open":
@@ -280,38 +305,110 @@ def _sweep(app: web.Application) -> None:
             del app["pending"][secret]
 
 
-async def _handle_session(request: web.Request) -> web.Response:
-    app = request.app
-    settings: RunnerSettings = app["settings"]
-    engines: Engines = app["engines"]
-    session_id = _session_id(request)
+async def _json_object(request: web.Request) -> dict[str, Any]:
+    try:
+        body = json.loads(await request.read() or b"{}")
+    except ValueError:
+        raise EventError("invalid_json", "request body must be JSON") from None
+    if not isinstance(body, dict):
+        raise EventError("invalid_body", "request body must be a JSON object")
+    return body
+
+
+def _slot_refusal(app: web.Application, session_id: str) -> web.Response | None:
+    """Why this session can't set up a call now. Asking again voids its earlier secret."""
     if session_id in app["calls"]:
         return _error(409, "session_active", "this session already has a connected call")
     for secret, pending in list(app["pending"].items()):
         if pending.session_id == session_id:
             del app["pending"][secret]
-    if _occupied(app) >= settings.capacity:
+    if _occupied(app) >= app["settings"].capacity:
         return _error(503, "capacity_unavailable", "runner is at capacity")
-    raw = await request.read()
+    return None
+
+
+def _mint(
+    request: web.Request, session_id: str, config: SessionConfig, dialect: Dialect, ttl_s: float
+) -> PendingSession:
+    control_url, token = _session_control(request)
+    pending = PendingSession(
+        session_id=session_id,
+        config=config,
+        secret=f"ek_{secrets.token_urlsafe(24)}",
+        expires_at=time.time() + ttl_s,
+        dialect=dialect,
+        control_url=control_url,
+        token=token,
+    )
+    request.app["pending"][pending.secret] = pending
+    return pending
+
+
+def _secret_ttl(raw: Any, limit_s: float) -> float:
+    """What the client asked for, up to the runner's own limit: a secret holds a call's slot."""
+    if raw is None:
+        return limit_s
+    if not isinstance(raw, dict):
+        raise EventError("invalid_type", "expires_after must be an object", "expires_after")
+    seconds = raw.get("seconds")
+    if seconds is None:
+        return limit_s
+    low, high = SECRET_TTL_RANGE
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not low <= seconds <= high:
+        message = f"expires_after.seconds must be a whole number in [{low}, {high}]"
+        raise EventError("invalid_value", message, "expires_after.seconds")
+    return min(float(seconds), limit_s)
+
+
+async def _handle_client_secrets(request: web.Request) -> web.Response:
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    engines: Engines = app["engines"]
+    session_id = _session_id(request)
+    if (refusal := _slot_refusal(app, session_id)) is not None:
+        return refusal
     try:
-        body = json.loads(raw or b"{}") if request.method == "POST" else dict(request.query)
-    except json.JSONDecodeError:
-        return _error(400, "invalid_json", "request body must be JSON")
-    if not isinstance(body, dict):
-        return _error(400, "invalid_body", "request body must be a JSON object")
-    body.pop("model", None)  # the runner serves one configured model
-    try:
-        config = apply_session_update(settings.defaults, body, engines.tts.voices())
+        body = await _json_object(request)
+        ttl_s = _secret_ttl(body.get("expires_after"), settings.secret_ttl_s)
+        wanted = body.get("session", {})
+        config = apply_session_update(settings.defaults, wanted, engines.tts.voices())
     except EventError as exc:
         return _error(400, exc.code, exc.message, exc.param)
-    secret = f"ek_{secrets.token_urlsafe(24)}"
-    expires_at = time.time() + settings.secret_ttl_s
-    control_url, token = _session_control(request)
-    app["pending"][secret] = PendingSession(session_id, config, secret, expires_at, control_url, token)
-    payload = config.to_json(session_id=session_id, stt_model=engines.stt.name)
-    payload["client_secret"] = {"value": secret, "expires_at": int(expires_at)}
-    payload["ice_servers"] = list(settings.ice_servers)
-    return web.json_response(payload)
+    pending = _mint(request, session_id, config, CURRENT, ttl_s)
+    return web.json_response(
+        {
+            "value": pending.secret,
+            "expires_at": int(pending.expires_at),
+            "session": config.to_json(session_id=session_id, stt_model=engines.stt.name),
+            "ice_servers": list(settings.ice_servers),
+        }
+    )
+
+
+async def _handle_session(request: web.Request) -> web.Response:
+    """Set up a call for a client of OpenAI's retired beta."""
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    engines: Engines = app["engines"]
+    session_id = _session_id(request)
+    if (refusal := _slot_refusal(app, session_id)) is not None:
+        return refusal
+    try:
+        body = await _json_object(request) if request.method == "POST" else dict(request.query)
+        wanted = beta.read_settings(body)
+        config = apply_session_update(settings.defaults, wanted, engines.tts.voices())
+    except EventError as exc:
+        error = beta.write_error(exc)
+        return _error(400, error.code, error.message, error.param)
+    pending = _mint(request, session_id, config, BETA, settings.secret_ttl_s)
+    session = config.to_json(session_id=session_id, stt_model=engines.stt.name)
+    return web.json_response(
+        {
+            **beta.write_session(session),
+            "client_secret": {"value": pending.secret, "expires_at": int(pending.expires_at)},
+            "ice_servers": list(settings.ice_servers),
+        }
+    )
 
 
 def _bearer(request: web.Request) -> str:
@@ -365,7 +462,7 @@ def _attach_channel(call: VoiceCall, channel) -> None:
         except (TypeError, json.JSONDecodeError):
             call.agent.emit_error(EventError("invalid_json", "events must be JSON text"))
             return
-        call.spawn(call.agent.handle_event(event))
+        call.spawn(call.agent.handle_event(call.dialect.read(event)))
 
     if channel.readyState == "open":
         call.flush()
@@ -409,12 +506,14 @@ async def _handle_realtime(request: web.Request) -> web.Response:
         llm=engines.llm,
         tts=engines.tts,
         send=_send,
+        policy=pending.dialect.policy,
     )
     control_url, token = _session_control(request)
     call = VoiceCall(
         session_id=pending.session_id,
         pc=pc,
         agent=agent,
+        dialect=pending.dialect,
         control_url=control_url or pending.control_url,
         token=token or pending.token,
     )
@@ -511,11 +610,13 @@ async def _handle_realtime_ws(request: web.Request) -> web.StreamResponse:
         tts=engines.tts,
         send=_send,
         transport="websocket",
+        policy=pending.dialect.policy,
     )
     control_url, token = _session_control(request)
     call = VoiceCall(
         session_id=pending.session_id,
         agent=agent,
+        dialect=pending.dialect,
         ws=ws,
         queue=asyncio.Queue(),
         control_url=control_url or pending.control_url,
@@ -535,7 +636,7 @@ async def _handle_realtime_ws(request: web.Request) -> web.StreamResponse:
                     continue
                 # Handled inline, not spawned, so appends reach the VAD in order.
                 # Generation runs in the agent's own tasks, so this returns quickly.
-                await agent.handle_event(event)
+                await agent.handle_event(call.dialect.read(event))
             elif message.type == WSMsgType.BINARY:
                 agent.emit_error(EventError("invalid_event", "send events as JSON text frames"))
     finally:
@@ -657,6 +758,7 @@ def build_app(
 
     app.on_startup.append(_start)
     app.on_cleanup.append(_stop)
+    app.router.add_post("/realtime/client_secrets", _handle_client_secrets)
     app.router.add_post("/session", _handle_session)
     app.router.add_get("/session", _handle_session)
     app.router.add_post("/realtime", _handle_realtime)

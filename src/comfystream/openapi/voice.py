@@ -29,8 +29,8 @@ DESCRIPTION = f"""\
 A speech-in, speech-out assistant that speaks the OpenAI Realtime protocol over WebRTC or WebSocket.
 
 1. Reserve `live/voice-agent` through Livepeer. Use the `app_url` you get as the server URL here.
-2. `POST /session` with the settings you want. It returns a `client_secret` that works once and \
-expires at `expires_at`, 60 seconds later by default.
+2. `POST /realtime/client_secrets` with the settings you want. It returns a secret, `value`, that \
+works once and expires at `expires_at`, 60 seconds later by default.
 3. Start the call with that secret: `POST /realtime` with an SDP offer for WebRTC, or open a \
 WebSocket on `GET /realtime`.
 4. Exchange events. You send `ClientEvent` and receive `ServerEvent`, as JSON text on the \
@@ -38,8 +38,11 @@ WebSocket on `GET /realtime`.
 5. Hang up by closing the connection or with `DELETE /realtime/{{session_id}}`, then release the \
 reservation.
 
-**Audio.** WebRTC carries it on media tracks. WebSocket carries it inside events, as base64 PCM16, \
-24 kHz, mono, little-endian.
+**Audio.** WebRTC carries it on media tracks. WebSocket carries it inside events, as base64 mono \
+audio in the session's formats: PCM16 little-endian at 24 kHz unless you choose G.711 at 8 kHz.
+
+**Dialect.** Events and settings have the names of OpenAI's current Realtime API. A call set up with \
+`POST /session` instead speaks the names of its retired beta, which this document doesn't list.
 
 **Keeping a WebRTC call alive.** Its media doesn't pass through the reservation, so request \
 `GET /healthz` there more often than every 30 seconds for as long as the call lasts. \
@@ -55,11 +58,11 @@ NULLABLE_STRING: Schema = {"type": ["string", "null"]}
 BOOLEAN: Schema = {"type": "boolean"}
 INDEX: Schema = {"type": "integer", "minimum": 0}
 MILLISECONDS: Schema = {"type": "integer", "minimum": 0, "description": "Milliseconds."}
-PCM16: Schema = {
+AUDIO: Schema = {
     "type": "string",
     "contentEncoding": "base64",
     "minLength": 1,
-    "description": "Base64 PCM16, 24 kHz, mono, little-endian.",
+    "description": "Base64 mono audio in the session's format for this direction.",
 }
 
 # Fields that place a delta inside a response.
@@ -80,64 +83,154 @@ def _schema_name(event: str) -> str:
     return "".join(word.capitalize() for word in event.replace(".", "_").split("_")) + "Event"
 
 
-def _session_settings(voices: Sequence[str] | None) -> Schema:
+# Accepted so that clients written for OpenAI work, and without effect here.
+_HINTS: dict[str, Schema] = {
+    "parallel_tool_calls": {"description": "Accepted. The model decides."},
+    "reasoning": {"description": "Accepted. The model doesn't reason at length."},
+}
+_PROMPT: Schema = {
+    "type": "null",
+    "description": "Stored prompts aren't supported. Send the text as `instructions`.",
+}
+_NO_OTHERS: Schema = {"additionalProperties": False}
+
+
+def _known(properties: Mapping[str, Any], **extra: Any) -> Schema:
+    """Settings: all optional, and any other name is refused."""
+    return obj(properties, optional=properties, **_NO_OTHERS, **extra)
+
+
+def _shared_settings() -> dict[str, Schema]:
+    """Settings that a session and a single reply have in common."""
+    return {
+        "instructions": {"type": "string", "maxLength": protocol.MAX_INSTRUCTIONS_CHARS},
+        "output_modalities": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {"enum": list(protocol.OUTPUT_MODALITIES)},
+            "description": "`audio` speaks, and sends the words too. `text` only writes.",
+        },
+        "tools": {"type": "array", "maxItems": protocol.MAX_TOOLS, "items": ref("ToolSettings")},
+        "tool_choice": ref("ToolChoice"),
+        "max_output_tokens": {
+            "oneOf": [
+                _range("integer", protocol.MAX_OUTPUT_TOKENS_RANGE, "The most tokens in a reply."),
+                {"const": "inf"},
+            ],
+            "description": "`inf` sets no limit.",
+        },
+        "temperature": _range(
+            "number",
+            protocol.TEMPERATURE_RANGE,
+            "Higher is more varied. Not a setting of OpenAI's current API.",
+        ),
+        "prompt": _PROMPT,
+        **_HINTS,
+    }
+
+
+def _audio_settings(voices: Sequence[str] | None) -> dict[str, Schema]:
     voice: Schema = {"type": "string", "description": "One of `voices` in `GET /status`."}
     if voices:
         voice = {"type": "string", "enum": list(voices)}
-    tokens = {
-        "oneOf": [
-            _range("integer", protocol.MAX_OUTPUT_TOKENS_RANGE, "The most tokens in one reply."),
-            {"const": "inf"},
-            {"type": "null"},
-        ],
-        "description": "`inf` or null sets no limit.",
-    }
-    properties = {
-        "instructions": {"type": "string", "maxLength": protocol.MAX_INSTRUCTIONS_CHARS},
-        "voice": voice,
-        "modalities": {
-            "type": "array",
-            "minItems": 1,
-            "items": {"enum": list(protocol.MODALITIES)},
-            "description": "Leave out `audio` for text replies.",
-        },
-        "input_audio_format": {"enum": list(protocol.AUDIO_FORMATS)},
-        "output_audio_format": {"enum": list(protocol.AUDIO_FORMATS)},
-        "input_audio_transcription": {
-            "type": ["object", "null"],
-            "properties": {
-                "language": {
-                    "type": ["string", "null"],
-                    "pattern": f"^{protocol.LANGUAGE_PATTERN}$",
-                    "description": "The language spoken, such as `en`. Null detects it.",
-                }
-            },
-        },
-        "turn_detection": {
-            "oneOf": [ref("TurnDetectionSettings"), {"type": "null"}],
-            "description": "Null turns it off: you then end each turn with "
-            "`input_audio_buffer.commit`.",
-        },
-        "tools": {
-            "type": "array",
-            "maxItems": protocol.MAX_TOOLS,
-            "items": ref("ToolSettings"),
-        },
-        "tool_choice": ref("ToolChoice"),
-        "temperature": _range("number", protocol.TEMPERATURE_RANGE, "Higher is more varied."),
-        "speed": _range("number", protocol.SPEED_RANGE, "Speaking speed; 1 is normal."),
-        "max_response_output_tokens": tokens,
-        "max_output_tokens": {
-            **tokens,
-            "description": "Another name for `max_response_output_tokens`, which wins if both are set.",
+    detection = {
+        "create_response": {"type": "boolean", "description": "Reply when a turn ends."},
+        "interrupt_response": {
+            "type": "boolean",
+            "description": "Stop a reply when the caller starts speaking.",
         },
     }
-    return obj(
-        properties,
-        optional=properties,
-        description="Every field is optional and keeps its current value when left out. Fields not "
-        "listed here are ignored, including `model`: the runner serves one model.",
-    )
+    return {
+        "AudioFormat": {
+            "oneOf": [
+                _known({"type": {"const": name}, "rate": {"const": rate}}) | {"required": ["type"]}
+                for name, rate in protocol.AUDIO_FORMATS.items()
+            ],
+            "description": "Mono. WebRTC negotiates its own formats, so there this only says how "
+            "to read a whole recording in `conversation.item.create`.",
+        },
+        "ServerVadSettings": _known(
+            {
+                "type": {"const": "server_vad"},
+                "threshold": _range(
+                    "number", protocol.VAD_THRESHOLD_RANGE, "Higher needs louder speech."
+                ),
+                "prefix_padding_ms": _range(
+                    "integer",
+                    protocol.VAD_PREFIX_PADDING_MS_RANGE,
+                    "Audio kept from before speech began.",
+                ),
+                "silence_duration_ms": _range(
+                    "integer", protocol.VAD_SILENCE_DURATION_MS_RANGE, "Silence that ends a turn."
+                ),
+                **detection,
+                "idle_timeout_ms": {
+                    "type": "null",
+                    "description": "Not supported: the agent doesn't speak until it is spoken to.",
+                },
+            }
+        )
+        | {"required": ["type"]},
+        "SemanticVadSettings": _known(
+            {
+                "type": {"const": "semantic_vad"},
+                "eagerness": {
+                    "enum": list(protocol.SEMANTIC_VAD_SILENCE_MS),
+                    "description": "How long a silence ends a turn: "
+                    + ", ".join(
+                        f"`{name}` {ms} ms" for name, ms in protocol.SEMANTIC_VAD_SILENCE_MS.items()
+                    )
+                    + ". The words themselves aren't considered.",
+                },
+                **detection,
+            }
+        )
+        | {"required": ["type"]},
+        "AudioInputSettings": _known(
+            {
+                "format": ref("AudioFormat"),
+                "transcription": {
+                    "oneOf": [
+                        _known(
+                            {
+                                "model": {"description": "Ignored: the speech model is fixed."},
+                                "language": {
+                                    "type": ["string", "null"],
+                                    "pattern": f"^{protocol.LANGUAGE_PATTERN}$",
+                                    "description": "The language spoken, such as `en`. Null "
+                                    "detects it.",
+                                },
+                                **{
+                                    name: {"description": "Accepted, without effect."}
+                                    for name in ("languages", "prompt", "keywords", "delay")
+                                },
+                            }
+                        ),
+                        {"type": "null"},
+                    ],
+                    "description": "Null resets the language. Speech is always transcribed.",
+                },
+                "turn_detection": {
+                    "oneOf": [
+                        ref("ServerVadSettings"),
+                        ref("SemanticVadSettings"),
+                        {"type": "null"},
+                    ],
+                    "description": "Null turns it off: you then end each turn with "
+                    "`input_audio_buffer.commit` and ask for the reply with `response.create`.",
+                },
+                "noise_reduction": {"description": "Accepted, without effect."},
+            }
+        ),
+        "AudioOutputSettings": _known(
+            {
+                "format": ref("AudioFormat"),
+                "voice": voice,
+                "speed": _range("number", protocol.SPEED_RANGE, "Speaking speed; 1 is normal."),
+            }
+        ),
+    }
 
 
 def _session_schemas(voices: Sequence[str] | None) -> dict[str, Schema]:
@@ -147,55 +240,111 @@ def _session_schemas(voices: Sequence[str] | None) -> dict[str, Schema]:
         "description": STRING,
         "parameters": {"type": "object", "description": "JSON Schema of the arguments."},
     }
-    detection = {
+    number = {"type": "number"}
+    server_vad = {
         "type": {"const": "server_vad"},
-        "threshold": _range("number", protocol.VAD_THRESHOLD_RANGE, "Higher needs louder speech."),
-        "prefix_padding_ms": _range(
-            "integer", protocol.VAD_PREFIX_PADDING_MS_RANGE, "Audio kept from before speech began."
-        ),
-        "silence_duration_ms": _range(
-            "integer", protocol.VAD_SILENCE_DURATION_MS_RANGE, "Silence that ends a turn."
-        ),
-        "create_response": {"type": "boolean", "description": "Reply when a turn ends."},
-        "interrupt_response": {
-            "type": "boolean",
-            "description": "Stop a reply when the caller starts speaking.",
-        },
+        "threshold": number,
+        "prefix_padding_ms": INDEX,
+        "silence_duration_ms": INDEX,
+        "create_response": BOOLEAN,
+        "interrupt_response": BOOLEAN,
+    }
+    semantic_vad = {
+        "type": {"const": "semantic_vad"},
+        "eagerness": {"enum": list(protocol.SEMANTIC_VAD_SILENCE_MS)},
+        "create_response": BOOLEAN,
+        "interrupt_response": BOOLEAN,
     }
     session = {
-        "id": {"type": "string", "description": "The Livepeer session ID."},
+        "type": {"const": "realtime"},
         "object": {"const": "realtime.session"},
+        "id": {"type": "string", "description": "The Livepeer session ID."},
         "model": STRING,
-        "modalities": {"type": "array", "items": {"enum": list(protocol.MODALITIES)}},
-        "instructions": STRING,
-        "voice": STRING,
-        "speed": {"type": "number"},
-        "input_audio_format": {"enum": list(protocol.AUDIO_FORMATS)},
-        "output_audio_format": {"enum": list(protocol.AUDIO_FORMATS)},
-        "input_audio_transcription": obj({"model": STRING, "language": NULLABLE_STRING}),
-        "turn_detection": {
-            "oneOf": [
-                {**ref("TurnDetectionSettings"), "required": list(detection)},
-                {"type": "null"},
-            ]
+        "output_modalities": {
+            "type": "array",
+            "items": {"enum": list(protocol.OUTPUT_MODALITIES)},
         },
+        "instructions": STRING,
+        "audio": obj(
+            {
+                "input": obj(
+                    {
+                        "format": ref("AudioFormat"),
+                        "noise_reduction": {"type": "null"},
+                        "transcription": obj({"model": STRING, "language": NULLABLE_STRING}),
+                        "turn_detection": {
+                            "oneOf": [obj(server_vad), obj(semantic_vad), {"type": "null"}]
+                        },
+                    }
+                ),
+                "output": obj({"format": ref("AudioFormat"), "voice": STRING, "speed": number}),
+            }
+        ),
         "tools": {"type": "array", "items": ref("ToolSettings")},
         "tool_choice": ref("ToolChoice"),
-        "temperature": {"type": "number"},
-        "max_response_output_tokens": {"oneOf": [{"type": "integer"}, {"const": "inf"}]},
-    }
-    client_secret = {
-        "value": STRING,
-        "expires_at": {"type": "integer", "description": "Unix seconds."},
+        "max_output_tokens": {"oneOf": [{"type": "integer"}, {"const": "inf"}]},
+        "temperature": number,
+        "truncation": {"const": "disabled"},
+        "tracing": {"type": "null"},
     }
     ice_server = {
         "urls": {"oneOf": [STRING, {"type": "array", "items": STRING}]},
         "username": STRING,
         "credential": STRING,
     }
+    ice_servers = {
+        "type": "array",
+        "description": "Pass to `RTCPeerConnection`.",
+        "items": obj(ice_server, optional=("username", "credential")),
+    }
+    expires_at = {"type": "integer", "description": "Unix seconds."}
+    low, high = protocol.SECRET_TTL_RANGE
     return {
-        "SessionSettings": _session_settings(voices),
-        "TurnDetectionSettings": obj(detection, optional=detection),
+        "SessionSettings": _known(
+            {
+                "type": {"const": "realtime"},
+                "model": {"description": "Ignored: the runner serves one model."},
+                "audio": _known(
+                    {"input": ref("AudioInputSettings"), "output": ref("AudioOutputSettings")}
+                ),
+                **_shared_settings(),
+                "include": {
+                    "type": ["array", "null"],
+                    "maxItems": 0,
+                    "description": "Transcripts carry no log probabilities.",
+                },
+                "tracing": {"description": "Accepted. Nothing is traced."},
+                "truncation": {"description": "Accepted. The conversation is never shortened."},
+            },
+            description="Every field is optional and keeps its current value when left out. "
+            "`session.updated` says what is in force.",
+        ),
+        "ResponseSettings": _known(
+            {
+                "audio": _known({"output": ref("AudioOutputSettings")}),
+                **_shared_settings(),
+                "conversation": {
+                    "enum": list(protocol.CONVERSATIONS),
+                    "description": "`none` keeps the reply out of the conversation. Up to "
+                    f"{protocol.MAX_SIDE_RESPONSES} of those run at once, beside the "
+                    "conversation's own.",
+                },
+                "input": {
+                    "oneOf": [
+                        {
+                            "type": "array",
+                            "maxItems": protocol.MAX_INPUT_ITEMS,
+                            "items": {"oneOf": [ref("ItemInput"), ref("ItemReference")]},
+                        },
+                        {"type": "null"},
+                    ],
+                    "description": "What to answer instead of the conversation.",
+                },
+                "metadata": ref("Metadata"),
+            },
+            description="Settings for this reply only. What is left out comes from the session.",
+        ),
+        **_audio_settings(voices),
         "ToolSettings": obj(tool, optional=("type", "description", "parameters")),
         "ToolChoice": {
             "oneOf": [
@@ -203,17 +352,53 @@ def _session_schemas(voices: Sequence[str] | None) -> dict[str, Schema]:
                 obj({"type": {"const": "function"}, "name": STRING}),
             ]
         },
+        "Metadata": {
+            "type": ["object", "null"],
+            "maxProperties": protocol.MAX_METADATA_PAIRS,
+            "propertyNames": {"maxLength": protocol.MAX_METADATA_KEY_CHARS},
+            "additionalProperties": {
+                "type": "string",
+                "maxLength": protocol.MAX_METADATA_VALUE_CHARS,
+            },
+            "description": "Your own labels. They come back on the reply.",
+        },
         "Session": obj(session, description="The settings in force."),
-        "MintedSession": obj(
+        "ClientSecretRequest": obj(
             {
-                **session,
-                "client_secret": obj(client_secret),
-                "ice_servers": {
-                    "type": "array",
-                    "description": "Pass to `RTCPeerConnection`.",
-                    "items": obj(ice_server, optional=("username", "credential")),
-                },
+                "session": ref("SessionSettings"),
+                "expires_after": obj(
+                    {
+                        "anchor": {"const": "created_at"},
+                        "seconds": {
+                            "type": ["integer", "null"],
+                            "minimum": low,
+                            "maximum": high,
+                            "description": "The runner's own limit, 60 seconds by default, can "
+                            "be shorter. `expires_at` says which applied.",
+                        },
+                    },
+                    optional=("anchor", "seconds"),
+                ),
+            },
+            optional=("session", "expires_after"),
+        ),
+        "ClientSecret": obj(
+            {
+                "value": {"type": "string", "description": "The secret. It starts one call."},
+                "expires_at": expires_at,
+                "session": ref("Session"),
+                "ice_servers": ice_servers,
             }
+        ),
+        "BetaSession": obj(
+            {
+                "id": STRING,
+                "object": {"const": "realtime.session"},
+                "client_secret": obj({"value": STRING, "expires_at": expires_at}),
+                "ice_servers": ice_servers,
+            },
+            additionalProperties=True,
+            description="The settings in force, flat as in the beta, with the secret.",
         ),
     }
 
@@ -231,21 +416,43 @@ def _item_schemas() -> dict[str, Schema]:
         "object": {"const": "realtime.item"},
         "status": {"enum": ["in_progress", "completed", "incomplete"]},
     }
+
+    def text(part: str) -> Schema:
+        return obj({"type": {"const": part}, "text": STRING})
+
+    recording = obj(
+        {"type": {"const": "input_audio"}, "audio": AUDIO},
+        description="A whole recording, in the session's input format.",
+    )
     return {
-        "MessageInput": obj(
-            {
-                "id": item_id,
-                "type": {"const": "message"},
-                "role": {"enum": list(protocol.MESSAGE_ROLES)},
-                "content": {
-                    "type": "array",
-                    "minItems": 1,
-                    "items": obj(
-                        {"type": {"enum": list(protocol.CLIENT_TEXT_PARTS)}, "text": STRING}
-                    ),
+        **{
+            f"{role.capitalize()}MessageInput": obj(
+                {
+                    "id": item_id,
+                    "type": {"const": "message"},
+                    "role": {"const": role},
+                    "content": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {"oneOf": [text(part), recording]}
+                        if role == "user"
+                        else text(part),
+                    },
                 },
-            },
-            optional=("id",),
+                optional=("id",),
+            )
+            for role, part in protocol.MESSAGE_TEXT_PARTS.items()
+        },
+        "MessageInput": {
+            "oneOf": [
+                ref(f"{role.capitalize()}MessageInput") for role in protocol.MESSAGE_TEXT_PARTS
+            ]
+        },
+        "ItemReference": obj(
+            {
+                "type": {"const": "item_reference"},
+                "id": {**STRING, "description": "An item of the conversation."},
+            }
         ),
         "FunctionCallInput": obj(
             {"id": item_id, "type": {"const": "function_call"}, **call},
@@ -261,22 +468,29 @@ def _item_schemas() -> dict[str, Schema]:
                 "function_call_output": "FunctionCallOutputInput",
             }
         ),
-        "ContentPart": {
+        "ItemPart": {
             "oneOf": [
                 obj(
                     {"type": {"const": "input_audio"}, "transcript": NULLABLE_STRING},
                     description="What the caller said. Null until it is transcribed.",
                 ),
+                obj({"type": {"const": "output_audio"}, "transcript": STRING}),
+                text("input_text"),
+                text("output_text"),
+            ]
+        },
+        "ContentPart": {
+            "oneOf": [
                 obj({"type": {"const": "audio"}, "transcript": STRING}),
-                obj({"type": {"enum": list(protocol.CLIENT_TEXT_PARTS)}, "text": STRING}),
+                text("text"),
             ]
         },
         "MessageItem": obj(
             {
                 **stored,
                 "type": {"const": "message"},
-                "role": {"enum": list(protocol.MESSAGE_ROLES)},
-                "content": {"type": "array", "items": ref("ContentPart")},
+                "role": {"enum": list(protocol.MESSAGE_TEXT_PARTS)},
+                "content": {"type": "array", "items": ref("ItemPart")},
             }
         ),
         "FunctionCallItem": obj({**stored, "type": {"const": "function_call"}, **call}),
@@ -294,14 +508,26 @@ def _item_schemas() -> dict[str, Schema]:
             {
                 "id": STRING,
                 "object": {"const": "realtime.response"},
-                "status": {"enum": ["in_progress", "completed", "cancelled", "failed"]},
+                "status": {
+                    "enum": ["in_progress", "completed", "incomplete", "cancelled", "failed"]
+                },
                 "status_details": {
                     "type": ["object", "null"],
-                    "description": "Why a response was cancelled (`reason`) or failed (`error`).",
+                    "description": "Why a response was cancelled or cut short (`reason`), or "
+                    "failed (`error`).",
                 },
                 "output": {"type": "array", "items": ref("Item")},
-                "voice": STRING,
-                "modalities": {"type": "array", "items": {"enum": list(protocol.MODALITIES)}},
+                "conversation_id": {
+                    **NULLABLE_STRING,
+                    "description": "Null for a reply outside the conversation.",
+                },
+                "output_modalities": {
+                    "type": "array",
+                    "items": {"enum": list(protocol.OUTPUT_MODALITIES)},
+                },
+                "audio": obj({"output": obj({"format": ref("AudioFormat"), "voice": STRING})}),
+                "max_output_tokens": {"oneOf": [{"type": "integer"}, {"const": "inf"}]},
+                "metadata": ref("Metadata"),
                 "usage": {
                     "oneOf": [
                         obj({"input_tokens": INDEX, "output_tokens": INDEX, "total_tokens": INDEX}),
@@ -326,7 +552,7 @@ CLIENT_EVENTS: Events = {
     "input_audio_buffer.append": (
         f"WebSocket only. Microphone audio. A frame holds at most {protocol.MAX_WS_MESSAGE_BYTES} "
         "bytes, JSON included.",
-        {"audio": PCM16},
+        {"audio": AUDIO},
         (),
     ),
     "input_audio_buffer.commit": (
@@ -342,7 +568,7 @@ CLIENT_EVENTS: Events = {
         (),
     ),
     "conversation.item.create": (
-        "Add a message, or a tool's result.",
+        "Add a message, a whole recording, or a tool's result.",
         {
             "item": ref("ItemInput"),
             "previous_item_id": {
@@ -364,16 +590,15 @@ CLIENT_EVENTS: Events = {
         ("content_index",),
     ),
     "response.create": (
-        "Ask for a reply. Cancels one in progress.",
-        {
-            "response": {
-                **ref("SessionSettings"),
-                "description": "Settings for this reply only.",
-            }
-        },
+        "Ask for a reply. Refused while the conversation already has one in progress.",
+        {"response": ref("ResponseSettings")},
         ("response",),
     ),
-    "response.cancel": ("Stop the reply in progress.", {}, ()),
+    "response.cancel": (
+        "Stop a reply in progress.",
+        {"response_id": {**STRING, "description": "Left out, the conversation's."}},
+        ("response_id",),
+    ),
 }
 
 SERVER_EVENTS: Events = {
@@ -381,12 +606,18 @@ SERVER_EVENTS: Events = {
     "session.updated": ("The settings changed.", {"session": ref("Session")}, ()),
     "input_audio_buffer.speech_started": (
         "The caller started speaking. Interrupts a reply unless `interrupt_response` is off.",
-        {"audio_start_ms": MILLISECONDS, "item_id": {"type": "null"}},
+        {
+            "audio_start_ms": MILLISECONDS,
+            "item_id": {**STRING, "description": "The item the turn becomes."},
+        },
         (),
     ),
     "input_audio_buffer.speech_stopped": (
         "The caller stopped speaking.",
-        {"audio_end_ms": MILLISECONDS, "item_id": {"type": "null"}},
+        {
+            "audio_end_ms": MILLISECONDS,
+            "item_id": {**STRING, "description": "The item the turn becomes."},
+        },
         (),
     ),
     "input_audio_buffer.committed": (
@@ -395,8 +626,13 @@ SERVER_EVENTS: Events = {
         (),
     ),
     "input_audio_buffer.cleared": ("The uncommitted audio was dropped.", {}, ()),
-    "conversation.item.created": (
-        "An item was added.",
+    "conversation.item.added": (
+        "An item was added. A reply's is still empty.",
+        {"previous_item_id": NULLABLE_STRING, "item": ref("Item")},
+        (),
+    ),
+    "conversation.item.done": (
+        "An item is whole. A spoken turn's transcript follows on its own.",
         {"previous_item_id": NULLABLE_STRING, "item": ref("Item")},
         (),
     ),
@@ -413,7 +649,12 @@ SERVER_EVENTS: Events = {
     ),
     "conversation.item.input_audio_transcription.completed": (
         "What the caller said.",
-        {"item_id": STRING, "content_index": INDEX, "transcript": STRING},
+        {
+            "item_id": STRING,
+            "content_index": INDEX,
+            "transcript": STRING,
+            "usage": obj({"type": {"const": "duration"}, "seconds": {"type": "number"}}),
+        },
         (),
     ),
     "conversation.item.input_audio_transcription.failed": (
@@ -446,24 +687,39 @@ SERVER_EVENTS: Events = {
         {**PART_POSITION, "part": ref("ContentPart")},
         (),
     ),
-    "response.audio_transcript.delta": (
+    "response.output_audio_transcript.delta": (
         "More text of a spoken reply. Runs ahead of the audio.",
         {**PART_POSITION, "delta": STRING},
         (),
     ),
-    "response.audio_transcript.done": (
+    "response.output_audio_transcript.done": (
         "The full text of a spoken reply.",
         {**PART_POSITION, "transcript": STRING},
         (),
     ),
-    "response.audio.delta": (
+    "response.output_audio.delta": (
         "WebSocket only. Speech to play, sent as fast as it is made.",
-        {**PART_POSITION, "delta": PCM16},
+        {**PART_POSITION, "delta": AUDIO},
         (),
     ),
-    "response.audio.done": ("All speech of the message was made.", PART_POSITION, ()),
-    "response.text.delta": ("More text of a text reply.", {**PART_POSITION, "delta": STRING}, ()),
-    "response.text.done": ("The full text reply.", {**PART_POSITION, "text": STRING}, ()),
+    "response.output_audio.done": ("All speech of the message was made.", PART_POSITION, ()),
+    "response.output_text.delta": (
+        "More text of a text reply.",
+        {**PART_POSITION, "delta": STRING},
+        (),
+    ),
+    "response.output_text.done": ("The full text reply.", {**PART_POSITION, "text": STRING}, ()),
+    "response.function_call_arguments.delta": (
+        "A tool call's arguments. They come in one piece.",
+        {
+            "response_id": STRING,
+            "item_id": STRING,
+            "output_index": INDEX,
+            "call_id": STRING,
+            "delta": {**STRING, "description": "JSON text."},
+        },
+        (),
+    ),
     "response.function_call_arguments.done": (
         "The model called a tool.",
         {
@@ -589,24 +845,41 @@ def _errors(descriptions: Mapping[int, str]) -> dict[str, Any]:
 
 def _paths() -> dict[str, Any]:
     secret = [{"client_secret": []}, {"client_secret_query": []}]
+    setup_errors = _errors(
+        {
+            400: "A setting is invalid; `param` names it",
+            409: "This reservation already has a call",
+            503: "The runner is full. Release the reservation and try later",
+        }
+    )
     return {
+        "/realtime/client_secrets": {
+            "post": {
+                "operationId": "create_client_secret",
+                "summary": "Set up a call and get its client secret",
+                "description": "Asking again for the same reservation voids the earlier secret.",
+                "requestBody": {
+                    "required": False,
+                    "content": json_content(ref("ClientSecretRequest")),
+                },
+                "responses": {
+                    "200": json_response("The secret and the call's settings", ref("ClientSecret")),
+                    **setup_errors,
+                },
+            }
+        },
         "/session": {
             "post": {
-                "operationId": "create_session",
-                "summary": "Set up a call and get its client secret",
-                "description": "Asking again for the same reservation voids the earlier secret. "
-                "`GET /session` does the same with query parameters, which can only hold text "
-                "settings such as `voice` and `instructions`.",
-                "requestBody": {"required": False, "content": json_content(ref("SessionSettings"))},
+                "operationId": "create_beta_session",
+                "deprecated": True,
+                "summary": "Set up a call for a client of OpenAI's retired beta",
+                "description": "Settings are flat (`voice`, `modalities`, `turn_detection`), and "
+                "the call's events have the beta's names, such as `response.audio.delta`. New "
+                "clients use `POST /realtime/client_secrets`.",
+                "requestBody": {"required": False, "content": json_content({"type": "object"})},
                 "responses": {
-                    "200": json_response("The call's settings and secret", ref("MintedSession")),
-                    **_errors(
-                        {
-                            400: "A setting is invalid; `param` names it",
-                            409: "This reservation already has a call",
-                            503: "The runner is full. Release the reservation and try later",
-                        }
-                    ),
+                    "200": json_response("The call's settings and secret", ref("BetaSession")),
+                    **setup_errors,
                 },
             }
         },
@@ -680,7 +953,7 @@ def _paths() -> dict[str, Any]:
                         "name": "session_id",
                         "in": "path",
                         "required": True,
-                        "description": "The `id` from `POST /session`.",
+                        "description": "The session's `id`.",
                         "schema": STRING,
                     }
                 ],
@@ -735,7 +1008,7 @@ def voice_document(voices: Sequence[str] | None = None) -> dict[str, Any]:
             "client_secret": {
                 "type": "http",
                 "scheme": "bearer",
-                "description": "The `client_secret.value` from `POST /session`.",
+                "description": "The `value` from `POST /realtime/client_secrets`.",
             },
             "client_secret_query": {
                 "type": "apiKey",

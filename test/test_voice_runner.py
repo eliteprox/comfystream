@@ -14,8 +14,6 @@ from aiohttp.test_utils import TestClient, TestServer
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from test_voice_agent import FakeSTT, FakeTTS, ScriptedLLM, wire_turn
 
-from comfystream.voice.audio import decode_pcm16, encode_pcm16
-
 from comfystream.server.voice_runner import (
     Engines,
     RunnerSettings,
@@ -24,8 +22,9 @@ from comfystream.server.voice_runner import (
     build_app,
     parse_ice_servers,
 )
-from comfystream.voice.agent import SessionConfig
+from comfystream.voice.audio import decode_audio, encode_audio
 from comfystream.voice.engines import LlmDelta, ToolCall
+from comfystream.voice.settings import SessionConfig
 
 RATE = 48000
 FRAME = 960
@@ -124,6 +123,53 @@ def test_session_mint_auth_and_capacity():
             assert preflight.status == 204
             status = await (await client.get("/status")).json()
             assert status["protocol"] == "openai-realtime-webrtc" and status["available"] == 1
+
+    asyncio.run(run())
+
+
+def test_client_secrets_follow_openais_shape():
+    async def run():
+        engines, _ = _engines()
+        app = build_app(engines, RunnerSettings(defaults=SessionConfig(model="fake-llm")))
+        async with TestClient(TestServer(app)) as client:
+            path, headers = "/realtime/client_secrets", {"Livepeer-Session-Id": "s1"}
+
+            async def refused(**body):
+                answer = await client.post(path, json=body, headers=headers)
+                assert answer.status == 400
+                return (await answer.json())["error"]["param"]
+
+            assert await refused(session={"voice": "echo"}) == "session.voice"
+            assert await refused(session={"type": "transcription"}) == "session.type"
+            assert await refused(expires_after={"seconds": 5}) == "expires_after.seconds"
+
+            session = {"type": "realtime", "audio": {"output": {"voice": "echo"}}}
+            before = time.time()
+            answer = await client.post(
+                path,
+                json={"session": session, "expires_after": {"anchor": "created_at", "seconds": 600}},
+                headers=headers,
+            )
+            body = await answer.json()
+            assert answer.status == 200 and body["value"].startswith("ek_")
+            # A secret holds the call's slot, so the runner's own limit still applies.
+            assert body["expires_at"] <= before + 61
+            assert body["session"]["id"] == "s1" and body["session"]["type"] == "realtime"
+            assert body["session"]["audio"]["output"]["voice"] == "echo"
+
+            # An empty request works too, and voids the first secret.
+            fresh = await (await client.post(path, headers=headers)).json()
+            for secret, status in ((body["value"], 401), (fresh["value"], 101)):
+                offered = ("realtime", f"openai-insecure-api-key.{secret}")
+                if status == 401:
+                    with pytest.raises(WSServerHandshakeError) as reused:
+                        await client.ws_connect("/realtime", protocols=offered, headers=headers)
+                    assert reused.value.status == status
+                    continue
+                ws = await client.ws_connect("/realtime", protocols=offered, headers=headers)
+                created = await ws.receive_json(timeout=5)
+                assert created["type"] == "session.created"
+                assert created["session"]["output_modalities"] == ["audio"]
 
     asyncio.run(run())
 
@@ -304,7 +350,7 @@ def test_websocket_voice_turn_with_tool_call():
             })
             audio = wire_turn()
             for start in range(0, audio.size, 480):
-                await ws.send_json({"type": "input_audio_buffer.append", "audio": encode_pcm16(audio[start : start + 480])})
+                await ws.send_json({"type": "input_audio_buffer.append", "audio": encode_audio(audio[start : start + 480])})
 
             await _wait_for(events, "session.updated")
             transcript = await _wait_for(events, "conversation.item.input_audio_transcription.completed")
@@ -320,7 +366,7 @@ def test_websocket_voice_turn_with_tool_call():
             assert second["output"][0]["content"][0]["transcript"] == "It is sunny in Antwerp."
             deltas = [e for e in events if e["type"] == "response.audio.delta"]
             assert deltas and {d["item_id"] for d in deltas} == {second["output"][0]["id"]}
-            assert max(np.abs(decode_pcm16(d["delta"])).max() for d in deltas) > 500
+            assert max(np.abs(decode_audio(d["delta"])).max() for d in deltas) > 500
             assert not any(e["type"].startswith("output_audio_buffer.") for e in events)
             assert llm.requests[1]["messages"][-1]["role"] == "tool"
 

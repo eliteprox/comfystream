@@ -1,5 +1,12 @@
 # Handoff: a voice-call client for `live/voice-agent` in aquareum/livepeer
 
+> **Update, 15 December 2026.** The runner now speaks OpenAI's current Realtime API as well as the
+> retired beta this document describes. Everything below still works: `POST /session` sets up a beta
+> call. For new code, use `POST /realtime/client_secrets` and the current names
+> (`response.output_audio_transcript.delta`, nested `audio` settings), in `docs/voice-agent.md`.
+> With them, `semantic_vad`, G.711 and token usage are available. The deployed runner has this only
+> once its image is rebuilt.
+
 For the agent who will build voice calls into
 [aquareum/livepeer](https://github.com/aquareum/livepeer) (surveyed at `9a691da`,
 8 December 2026) on top of the ComfyStream voice runner. Read this whole file,
