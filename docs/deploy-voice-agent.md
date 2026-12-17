@@ -50,8 +50,9 @@ When the orchestrator is on another host:
 - The runner must reach `LIVEPEER_ORCH_URL`. It registers there, and ends a paid session there
   when a call hangs up.
 
-Browsers send WebRTC audio straight to this host over UDP. Behind NAT, set a TURN server in
-`VOICE_ICE_SERVERS`.
+A WebSocket call needs nothing more: its audio goes through the orchestrator. A WebRTC call
+sends audio straight to this host over UDP, so behind NAT it works only with forwarded ports or
+a TURN server in `VOICE_ICE_SERVERS`.
 
 ## 4. Deploy
 
@@ -70,7 +71,8 @@ When moving the agent to another host, stop the old one first, so discovery neve
 2. The orchestrator's `/discovery` lists `live/voice-agent` with the intended price and
    capacity, and an `openapi_url` that ends in this commit's release.
 3. A free call on the host, over WebSocket, gets a spoken reply.
-4. A paid call from a browser gets a spoken reply. Only this tests the UDP path.
+4. A paid call through the orchestrator gets a spoken reply, over WebSocket, and over WebRTC
+   too if this host is meant to take it.
 5. After that call hangs up, the orchestrator shows the session released. If it doesn't, the
    caller keeps paying.
 
