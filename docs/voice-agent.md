@@ -215,8 +215,8 @@ call. The runner listens on loopback, so the address has to be a published copy:
    document lists no voices, because they depend on the deployment; `GET /status` has them.
 2. The voice compose file takes the address from `VOICE_REVISION`. Elsewhere set
    `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
-   `openapi_url` on a model in the [catalog deployment](capability-platform.md). The address must
-   be https.
+   `openapi_url` on a model in the catalog runner's deployment file, which
+   [its deployment](deploy-catalog.md) does for you. The address must be https.
 3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
    stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
 

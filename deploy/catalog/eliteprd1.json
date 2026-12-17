@@ -1,0 +1,10 @@
+{
+  "capacity_group": "eliteprd1-ada4000",
+  "models": {
+    "flux-image": {"app": "text-to-image", "runner_id": "eliteprd1-ada-flux-image", "price": "0.02"},
+    "birefnet": {"app": "image-edit", "runner_id": "eliteprd1-ada-birefnet", "price": "0.02"},
+    "whisper": {"app": "transcription", "runner_id": "eliteprd1-ada-whisper", "price": "0.02"},
+    "ace-music": {"app": "music", "runner_id": "eliteprd1-ada-ace-music", "price": "0.02"},
+    "triposr": {"app": "image-to-3d", "runner_id": "eliteprd1-ada-triposr", "price": "0.02"}
+  }
+}
