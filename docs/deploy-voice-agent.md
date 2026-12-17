@@ -24,7 +24,9 @@ Wait until `voice-agent.openapi.json` downloads from that release without signin
 
 ## 2. Build the image
 
-On the host, in a clean checkout of that commit. The base is the live-runner image.
+In a clean checkout of that commit, on a host that has the base: the live-runner image that the
+last build record names (`base_image_id`). With `VOICE_QWEN_TTS_PATH` set, the base must have the
+`qwen_tts` package, because this build does not add it.
 
 ```sh
 python3 scripts/build_capability_runtime.py --role voice \
@@ -36,15 +38,19 @@ The helper refuses uncommitted changes. The build installs the SDK that `pyproje
 pins and fails if that SDK cannot advertise a document. Keep the record: it names the source,
 base and image.
 
+To deploy on another host, move the image there with `docker save` and `docker load`. Check that
+the loaded image's ID is the record's `image_id`.
+
 ## 3. Set the host's settings
 
-Put `REV` in `VOICE_REVISION` of `deploy/voice/<host>.env` and commit that. This commit comes
-after the one the image was built from, and changes no code.
+Put `REV`, the commit the image was built from, in `VOICE_REVISION` of `deploy/voice/<host>.env`
+and commit that. The new commit is the one to check out for step 4. It is not `VOICE_REVISION`.
 
 When the orchestrator is on another host:
 
-- `VOICE_RUNNER_URL` is this host's LAN address, and the orchestrator's runner grants and
-  session proxy grants must include it.
+- `VOICE_RUNNER_URL` is this host's LAN address. The orchestrator's runner grants and session
+  proxy grants, which list the addresses it may call, must include that IP and port. Changing
+  them restarts the orchestrator.
 - Only the orchestrator may reach `VOICE_RUNNER_PORT`. Block it for everyone else: the
   orchestrator is what takes payment, and a direct caller would pay nothing.
 - The runner must reach `LIVEPEER_ORCH_URL`. It registers there, and ends a paid session there
@@ -81,3 +87,6 @@ When moving the agent to another host, stop the old one first, so discovery neve
 Check out the last commit of `deploy/voice/<host>.env` that worked, and repeat step 4. Its image
 is still on the host, because each commit has its own tag. Remove an old image only when a newer
 one has passed step 5.
+
+To go back to another host, stop the agent here, wait until discovery no longer lists it, and
+start it there.
