@@ -10,8 +10,10 @@
 #
 # LLM: any OpenAI-compatible /v1/chat/completions server. Tool calls need a model and
 # server that support them. The profile `local-llm` runs one beside the agent: voice-llm
-# (vLLM, Qwen2.5-7B-Instruct-AWQ), which has two users. The agent calls it on loopback,
-# and voice-llm-register offers it on the network as the `chat` app (configs/voice-llm/).
+# (vLLM, Qwen2.5-7B-Instruct-AWQ), which the agent calls on loopback. With the profile
+# `network-chat` as well, voice-llm-register offers it on the network as the `chat` app
+# (configs/voice-llm/). That needs the orchestrator on this host: the app's address there
+# is loopback.
 # Changing its image, model, context or tool parser changes what the network is told, so
 # update configs/voice-llm/runner.toml with it.
 #
@@ -69,7 +71,7 @@ services:
   voice-llm-ready:
     image: python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753
     container_name: voice-llm-ready
-    profiles: [local-llm]
+    profiles: [network-chat]
     restart: unless-stopped
     network_mode: host
     read_only: true
@@ -97,7 +99,7 @@ services:
   voice-llm-register:
     image: python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753
     container_name: voice-llm-register
-    profiles: [local-llm]
+    profiles: [network-chat]
     restart: unless-stopped
     network_mode: host
     read_only: true

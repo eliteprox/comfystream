@@ -225,11 +225,12 @@ call. The runner listens on loopback, so the address has to be a published copy:
 ## The shared LLM
 
 The compose file's `local-llm` profile runs one vLLM server, `voice-llm` (Qwen2.5-7B), with
-two users:
+two possible users:
 
 - **The voice agent** calls it directly at `http://127.0.0.1:8000/v1`. These calls
   stay on the host and cost nothing on the network.
-- **The network** reaches it as the app `chat`, through the orchestrator, at a
+- **The network**, with the profile `network-chat` and the orchestrator on the same host,
+  reaches it as the app `chat`, through the orchestrator, at a
   fixed price per reply. `voice-llm-register` registers it like the other runners,
   so the orchestrator needs no configuration file or restart, only `127.0.0.1` in
   its `RunnerGrants`. The app is listed while `voice-llm-ready`, the live runner
