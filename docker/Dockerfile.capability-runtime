@@ -19,7 +19,7 @@ COPY . /opt/migration-source
 RUN test ${#SOURCE_REVISION} -eq 40 \
     && "${UV_BIN}" pip install --python "${VENV}/bin/python" \
        --constraint /opt/migration-source/requirements-linux-media.lock \
-       "/opt/migration-source[capabilities,media,live-runner,ffmpeg,dev]" \
+       "/opt/migration-source[capabilities,media,live-runner,ffmpeg]" \
     && "${VENV}/bin/python" /opt/migration-source/docker/configure_headless_runtime.py "${RUNNER_ROLE}" \
     && if [ "${RUNNER_ROLE}" = live ]; then \
          "${VENV}/bin/python" -m comfystream.pipelines.provision \
