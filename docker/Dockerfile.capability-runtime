@@ -21,7 +21,7 @@ RUN test ${#SOURCE_REVISION} -eq 40 \
        --constraint /opt/migration-source/requirements-linux-media.lock \
        "/opt/migration-source[capabilities,media,live-runner,ffmpeg]" \
     && "${VENV}/bin/python" /opt/migration-source/docker/configure_headless_runtime.py "${RUNNER_ROLE}" \
-    && if [ "${RUNNER_ROLE}" = live ]; then \
+    && if [ "${RUNNER_ROLE}" = live ] || [ "${RUNNER_ROLE}" = combined ]; then \
          "${VENV}/bin/python" -m comfystream.pipelines.provision \
            /opt/migration-source/configs/realtime.yaml --only nodes; \
        fi

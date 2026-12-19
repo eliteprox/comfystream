@@ -21,7 +21,11 @@ from pathlib import Path
 from aiohttp import web
 from jsonschema import ValidationError
 
-from comfystream.capability_client import CapabilityClient, CapacityUnavailable
+from comfystream.capability_client import (
+    CapacityUnavailable,
+    build_clients,
+    parse_gpus,
+)
 from comfystream.openapi.catalog import PATHS, VERSION, catalog_document
 from comfystream.openapi.common import openapi_link
 
@@ -142,12 +146,16 @@ def declarations(client, config):
     return result
 
 
-def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=None):
+def mount(app: web.Application, client, config, *, orchestrator, secret, runner_url, register_fn=None):
+    """Serve the catalog routes, registrations and lifecycle inside ``app``.
+
+    The combined runner mounts the catalog beside its live surface on one
+    port; ``create_app`` keeps the standalone catalog server's behavior.
+    """
     entries = declarations(client, config)
     if not runner_url.startswith("http://127.0.0.1:"):
         raise ValueError("This runner must share the orchestrator host and use loopback")
     registrations = []
-    app = web.Application(client_max_size=32 * 1024 * 1024)
 
     async def lifecycle(app):
         try:
@@ -378,6 +386,12 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
     return app
 
 
+def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=None):
+    app = web.Application(client_max_size=32 * 1024 * 1024)
+    mount(app, client, config, orchestrator=orchestrator, secret=secret, runner_url=runner_url, register_fn=register_fn)
+    return app
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
@@ -386,12 +400,14 @@ def main():
     state = Path(os.environ.get("COMFYSTREAM_CAPABILITY_STATE", "/state"))
     for folder in ("inputs", "outputs"):
         (state / folder).mkdir(parents=True, exist_ok=True)
-    client = CapabilityClient(
+    client = build_clients(
         workspace=os.environ["COMFYUI_CWD"],
         input_dir=str(state / "inputs"),
         output_dir=str(state / "outputs"),
         capacity_file=os.environ["COMFYSTREAM_CAPACITY_FILE"],
-        gpu=os.environ.get("CUDA_VISIBLE_DEVICES", "0"),
+        gpus=parse_gpus(os.environ["COMFYSTREAM_CATALOG_GPUS"])
+        if os.environ.get("COMFYSTREAM_CATALOG_GPUS")
+        else [os.environ.get("CUDA_VISIBLE_DEVICES", "0")],
     )
     app = create_app(
         client,

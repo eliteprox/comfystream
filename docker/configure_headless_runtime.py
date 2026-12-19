@@ -41,7 +41,7 @@ def make_filesystem_registration_repeatable(packages):
 
 def main():
     role = sys.argv[1]
-    if role not in {"catalog", "live", "ffmpeg"}:
+    if role not in {"catalog", "live", "ffmpeg", "combined"}:
         raise ValueError("Unknown runner role")
     packages = Path(site.getsitepackages()[0])
     # A legacy loader takes precedence over the lockfile's NumPy-compatible wheel.
@@ -71,10 +71,19 @@ def main():
         selected.unlink()
     elif selected.exists():
         raise RuntimeError("Selected runner path is occupied")
-    selected.symlink_to(Path(sys.prefix) / "bin" / f"comfystream-{role}-runner")
+    if role == "combined":
+        # The combined image serves both surfaces from one container; the
+        # supervisor starts the catalog app beside the live runner.
+        selected.symlink_to(Path(sys.prefix) / "bin" / "comfystream-combined-runner")
+    else:
+        selected.symlink_to(Path(sys.prefix) / "bin" / f"comfystream-{role}-runner")
     for name in ("catalog", "live", "ffmpeg", "capability"):
         if not os.access(Path(sys.prefix) / "bin" / f"comfystream-{name}-runner", os.X_OK):
             raise RuntimeError(f"Missing installed {name} runner entrypoint")
+    if role == "combined" and not os.access(
+        Path(sys.prefix) / "bin" / "comfystream-combined-runner", os.X_OK
+    ):
+        raise RuntimeError("Missing installed combined runner entrypoint")
 
 
 if __name__ == "__main__":
