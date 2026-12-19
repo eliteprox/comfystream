@@ -76,7 +76,7 @@ from comfystream.realtime.spec import (
     RealtimePipelineSpec,
     runtime_version,
 )
-from comfystream.sdk_compat import update_registration
+from comfystream.sdk_compat import note_session_ended, update_registration
 
 log = logging.getLogger("comfystream.realtime.worker")
 
@@ -645,7 +645,9 @@ class PipelineWorker:
         if registration is None:
             return
         try:
-            await registration.note_session_ended(session_id)
+            await note_session_ended(
+                registration, session_id, metadata=self.registration_metadata()
+            )
         except Exception:
             log.exception("session %s capacity heartbeat failed", session_id)
 

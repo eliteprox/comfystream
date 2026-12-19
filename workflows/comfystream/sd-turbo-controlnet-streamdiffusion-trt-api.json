@@ -62,7 +62,7 @@
         "6",
         0
       ],
-      "controlnets_json": "[{\"model_id\": \"thibaud/controlnet-sd21-depth-diffusers\", \"preprocessor\": \"depth_tensorrt\", \"conditioning_scale\": 0.5, \"preprocessor_params\": {\"engine_path\": \"/workspace/ComfyUI/models/tensorrt/depth-anything/depth_anything_vitl14-fp16.engine\", \"detect_resolution\": 518, \"image_resolution\": 512}}, {\"model_id\": \"thibaud/controlnet-sd21-hed-diffusers\", \"preprocessor\": \"soft_edge\", \"conditioning_scale\": 0.2, \"preprocessor_params\": {}}, {\"model_id\": \"thibaud/controlnet-sd21-color-diffusers\", \"preprocessor\": \"passthrough\", \"conditioning_scale\": 0.15, \"preprocessor_params\": {\"image_resolution\": 512}}]"
+      "controlnets_json": "[{\"model_id\": \"thibaud/controlnet-sd21-depth-diffusers\", \"conditioning_channels\": 3, \"preprocessor\": \"depth_tensorrt\", \"conditioning_scale\": 0.5, \"preprocessor_params\": {\"engine_path\": \"/workspace/ComfyUI/models/tensorrt/depth-anything/depth_anything_vitl14-fp16.engine\", \"detect_resolution\": 518, \"image_resolution\": 512}}, {\"model_id\": \"thibaud/controlnet-sd21-hed-diffusers\", \"conditioning_channels\": 3, \"preprocessor\": \"soft_edge\", \"conditioning_scale\": 0.2, \"preprocessor_params\": {}}, {\"model_id\": \"thibaud/controlnet-sd21-color-diffusers\", \"conditioning_channels\": 3, \"preprocessor\": \"passthrough\", \"conditioning_scale\": 0.15, \"preprocessor_params\": {\"image_resolution\": 512}}]"
     },
     "class_type": "ControlNetTRTConfig",
     "_meta": {

@@ -1,0 +1,8 @@
+# StreamDiffusion for the realtime pipelines, installed with --no-deps over what
+# ComfyUI-StreamDiffusion's requirements.txt pinned (its dependencies are already
+# in the env). Bumping it in the node pack instead would make provisioning re-run
+# the pack's pip install, which can replace the runtime's torch and xformers.
+# muxionlabs/StreamDiffusion fix/controlnet-trt-silent-no-op: ControlNet
+# TensorRT engines that apply their scale, a UNet engine path that records
+# ControlNet support, and a denoising batch refilled from the next frame.
+streamdiffusion @ git+https://github.com/muxionlabs/StreamDiffusion.git@7ede940300c99851ebc24b961701a970ebc419fd

@@ -57,11 +57,13 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
 
 # One interpreter for every realtime pipeline. StreamDiffusion's diffusers fork
 # is not installed: upstream diffusers 0.39 (FLUX.2 Klein) is already in the env.
-# muxionlabs/ComfyUI-StreamDiffusion@13e44c2 (multi-ControlNet, live scales,
-# prompt easing; on top of d2206e5) pins muxionlabs/StreamDiffusion@233f866
-# (protobuf>=6.31.1, diffusers>=0.39.0).
-ARG STREAMDIFFUSION_NODE_BRANCH=feat/multi-controlnet-live-params
-ARG STREAMDIFFUSION_NODE_REF=13e44c2bc2b79546f03c666b40541d1005d3c268
+# muxionlabs/ComfyUI-StreamDiffusion@a704606 (multi-ControlNet, live scales,
+# prompt easing, per-stream reset; on top of d2206e5) pins
+# muxionlabs/StreamDiffusion@233f866 (protobuf>=6.31.1, diffusers>=0.39.0);
+# requirements.streamdiffusion.txt then replaces StreamDiffusion, without deps.
+ARG STREAMDIFFUSION_NODE_BRANCH=fix/new-stream-starts-clean
+ARG STREAMDIFFUSION_NODE_REF=a704606e384b47aa7d6919c28d70b70e2ab1e8ef
+COPY docker/requirements.streamdiffusion.txt /tmp/requirements.streamdiffusion.txt
 RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && conda activate comfystream \
   && NODE=/workspace/ComfyUI/custom_nodes/ComfyUI-StreamDiffusion \
@@ -72,6 +74,8 @@ RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && grep -v -E "^(torch|torchvision|xformers|insightface)([=<> @]|$)" \
        "${NODE}/requirements.txt" > /tmp/streamdiffusion-requirements.txt \
   && uv pip install --python "$CONDA_PREFIX/bin/python" -r /tmp/streamdiffusion-requirements.txt \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" --no-deps --reinstall-package streamdiffusion \
+       -r /tmp/requirements.streamdiffusion.txt \
   && uv pip install --python "$CONDA_PREFIX/bin/python" -r /tmp/requirements.live-runner.txt \
   && python -c "import streamdiffusion, tensorrt, livepeer_gateway; from diffusers import Flux2KleinPipeline" \
   && rm -f /tmp/streamdiffusion-requirements.txt'

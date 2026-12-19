@@ -17,6 +17,7 @@ ROLES = {
     "ffmpeg": ("Dockerfile.capability-runtime", "/opt/venv"),
     "swarm": ("Dockerfile.swarm-contract", "/usr/local"),
     "voice": ("Dockerfile.voice-runner", CONDA),
+    "combined": ("Dockerfile.capability-runtime", "/opt/venv"),
 }
 
 

@@ -73,6 +73,96 @@ def _try_lock(handle):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def parse_gpus(raw: str) -> list[str]:
+    """Split COMFYSTREAM_CATALOG_GPUS into ordered, unique GPU ids."""
+    gpus: list[str] = []
+    for item in raw.replace(",", " ").split():
+        if item and item not in gpus:
+            gpus.append(item)
+    if not gpus:
+        raise ValueError("COMFYSTREAM_CATALOG_GPUS must name at least one GPU")
+    return gpus
+
+
+class GpuRoutedCapabilityClient:
+    """Serve the catalog across several GPUs, one pinned client per GPU.
+
+    Each capability is assigned to one GPU client in round-robin order. Each
+    underlying :class:`CapabilityClient` keeps its own capacity-file arbitration
+    and idle eviction, so a GPU's resident model yields to a competing container
+    exactly as before; the routing only spreads capabilities across devices.
+    """
+
+    def __init__(self, clients: list[CapabilityClient], *, assignments: dict[str, int]):
+        if not clients:
+            raise ValueError("At least one GPU client is required")
+        self._clients = clients
+        self._assignments = assignments
+        self.catalog = clients[0].catalog
+        self.input_dir = clients[0].input_dir
+        self.output_dir = clients[0].output_dir
+        self.gpu = clients[0].gpu
+
+    def _client_for(self, capability: str) -> CapabilityClient:
+        return self._clients[self._assignments[capability]]
+
+    def capabilities(self) -> list[dict[str, Any]]:
+        return self._clients[0].capabilities()
+
+    async def validate_capabilities(self, capabilities: list[str]):
+        seen: dict[str, None] = {}
+        for name in capabilities:
+            seen.setdefault(self._assignments[name], None)
+        for index in seen:
+            await self._clients[index].validate_capabilities(capabilities)
+
+    async def execute(
+        self, capability: str, inputs: dict[str, Any], *, timeout: float = 300
+    ) -> dict[str, Any]:
+        return await self._client_for(capability).execute(capability, inputs, timeout=timeout)
+
+    async def close(self):
+        await asyncio.gather(*(client.close() for client in self._clients))
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        await self.close()
+
+
+def build_clients(
+    *,
+    workspace: str,
+    input_dir: str,
+    output_dir: str,
+    capacity_file: str,
+    gpus: list[str],
+    client_factory=None,
+):
+    """One pinned CapabilityClient per GPU, capabilities assigned round-robin.
+
+    A single GPU shares one capacity file; several GPUs get one capacity file
+    each so their arbitration never blocks the other device.
+    """
+    factory = client_factory or CapabilityClient
+    clients = []
+    for index, gpu in enumerate(gpus):
+        suffix = "" if len(gpus) == 1 else f"-{index}"
+        clients.append(
+            factory(
+                workspace=workspace,
+                input_dir=input_dir,
+                output_dir=output_dir,
+                capacity_file=capacity_file + suffix,
+                gpu=gpu,
+            )
+        )
+    names = sorted(clients[0].catalog)
+    assignments = {name: index % len(gpus) for index, name in enumerate(names)}
+    return GpuRoutedCapabilityClient(clients, assignments=assignments)
+
+
 class CapacityUnavailable(RuntimeError):
     pass
 

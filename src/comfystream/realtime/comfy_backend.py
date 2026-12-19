@@ -34,6 +34,14 @@ IO_CONVERSIONS = {
 }
 # The first frame loads models and may build TensorRT engines for a new GPU arch.
 FIRST_FRAME_TIMEOUT_S = 1800.0
+# Custom node folders an embedded worker never loads. ComfyStreamNodes is this
+# checkout: ComfyStream orchestrates ComfyUI from outside, and the media I/O nodes
+# come from Stream Pack's own node pack.
+EXCLUDED_CUSTOM_NODES = ("ComfyUI-Manager", "ComfyStreamNodes")
+
+
+def excluded_custom_nodes(extra: list[str] | None = None) -> list[str]:
+    return list(dict.fromkeys([*EXCLUDED_CUSTOM_NODES, *(extra or [])]))
 
 
 def _resolve(path: str) -> Path:
@@ -72,6 +80,10 @@ class ComfyWorkflowBackend:
             raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
         self.max_t_index: int | None = None
         self.size_nodes = [str(node) for node in options.get("size_nodes", [])]
+        # Nodes told which stream their frames belong to (a "stream_id" input):
+        # the session id, so a new session starts on its own prompt and frames.
+        self.stream_id_nodes = [str(node) for node in options.get("stream_id_nodes", [])]
+        self.stream_id = ""
         # Param -> (node id, input name) for params whose node input is named
         # differently or lives on another node (e.g. prompt -> CLIPTextEncode.text).
         self.param_inputs: dict[str, tuple[str, str]] = {}
@@ -89,9 +101,13 @@ class ComfyWorkflowBackend:
             for name, param in schema_for(spec.backend, names or self.param_names, extra).items()
             if param.kind is list
         }
-        self.blacklist_custom_nodes = list(
-            options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
+        self.blacklist_custom_nodes = excluded_custom_nodes(
+            options.get("blacklist_custom_nodes")
         )
+        # Frames pushed through the graph outside any session, at load and after each
+        # session. 0 means one frame per denoising step in t_index_list (at least one),
+        # which also replaces every frame StreamDiffusion keeps from the last stream.
+        self.warmup_frames = int(options.get("warmup_frames", 0))
         self.batch = 1
         self.workflow: dict[str, Any] = {}
         self.workflow_sha256 = ""
@@ -141,6 +157,8 @@ class ComfyWorkflowBackend:
         for node_id in self._prompt_targets():
             inputs = workflow[node_id]["inputs"]
             inputs.update(self._node_inputs(inputs))
+        for node_id in self.stream_id_nodes:
+            workflow[node_id]["inputs"]["stream_id"] = self.stream_id
         for key, (node_id, input_name) in self.param_inputs.items():
             if key in self.params:
                 value = self.params[key]
@@ -189,6 +207,9 @@ class ComfyWorkflowBackend:
             for node in workflow.values():
                 if "engine_dir" in node.get("inputs", {}):
                     node["inputs"]["engine_dir"] = engine_dir
+        for node_id in self.stream_id_nodes:
+            if node_id not in workflow:
+                raise ValueError(f"{self.workflow_path.name}: stream_id node {node_id} not found")
         # Nodes that own the generation size (e.g. StreamDiffusion's config node)
         # follow the pipeline's width/height, so one workflow serves several
         # resolutions; StreamDiffusion's dynamic engines cover 384-1024 px.
@@ -239,16 +260,27 @@ class ComfyWorkflowBackend:
         )
         self.applied = self._render_workflow()
         await self.pipeline.apply_prompts([self.applied], skip_warmup=True)
-        frame = av.VideoFrame.from_ndarray(
-            np.zeros((self.height, self.width, 3), dtype=np.uint8), format="rgb24"
-        )
-        frame.pts = 0
-        frame.time_base = Fraction(1, 30)
-        await asyncio.wait_for(self.process([frame]), timeout=FIRST_FRAME_TIMEOUT_S)
+        # The first frame loads the models, builds missing TensorRT engines and runs
+        # the sampler's own warmup, so a session never pays for it.
+        await asyncio.wait_for(self.warm(), timeout=FIRST_FRAME_TIMEOUT_S)
         self._require_workflow_active()
-        # The warmup frame is done. Stop the runner so it does not sit in LoadTensor
-        # between sessions. Weights and engines stay loaded; cold unload is separate.
+        # Warmup is done. Stop the runner so it does not sit in LoadTensor between
+        # sessions. Weights and engines stay loaded; cold unload is separate.
         await self.idle()
+
+    def _warm_frame_count(self) -> int:
+        if self.warmup_frames > 0:
+            return self.warmup_frames
+        return max(1, len(self.params.get("t_index_list") or []))
+
+    async def warm(self) -> None:
+        """Run black frames through the loaded graph, outside any session."""
+        black = np.zeros((self.height, self.width, 3), dtype=np.uint8)
+        for index in range(self._warm_frame_count()):
+            frame = av.VideoFrame.from_ndarray(black, format="rgb24")
+            frame.pts = index
+            frame.time_base = Fraction(1, 30)
+            await self.process([frame])
 
     def _require_workflow_active(self) -> None:
         """Fail the load when ComfyStream fell back to its passthrough workflow."""
@@ -276,14 +308,18 @@ class ComfyWorkflowBackend:
         self.params = dict(self._defaults)
 
     async def scrub(self, session_id: str = "") -> None:
-        """Put the workflow prompt back to the file default. Models stay loaded."""
+        """Put the workflow prompt back to the file default. Models stay loaded.
+
+        Black frames then replace what the node cache and the sampler still hold
+        from the customer's stream, and keep the pipeline warm for the next one.
+        """
         self.reset()
         await self.apply(self.defaults(), session_id)
-        try:
-            from nodes.tensor_utils.flux_klein_stream import reset_session
-        except ImportError:
-            return
-        reset_session()
+        if self.pipeline is not None:
+            # Node state (e.g. FluxKleinStream's prompt and feedback) lives in the
+            # ComfyUI process, so it is reset there.
+            await self.pipeline.client.scrub_worker()
+            await self.warm()
 
     async def close(self) -> None:
         """Join the nested executor before the supervisor reuses this GPU."""
@@ -298,6 +334,7 @@ class ComfyWorkflowBackend:
 
     async def apply(self, params: dict[str, Any], session_id: str = "") -> None:
         self._check(params)
+        self.stream_id = session_id
         for key, value in params.items():
             if key not in self.param_names:
                 continue
@@ -307,9 +344,13 @@ class ComfyWorkflowBackend:
             return
         # apply_prompts swaps the stored workflow without executing it. update_prompts
         # validates by running the graph, which blocks here waiting for an input frame.
-        # The swap cancels in-flight execution, so it must land between frames.
+        # The swap waits for the running prompt, so it must land between frames.
+        # Keep the node cache: only nodes whose inputs changed run again, so a new
+        # prompt does not reload models or rebuild engines.
         async with self._frame_lock:
-            await self.pipeline.apply_prompts([rendered], skip_warmup=True)
+            await self.pipeline.apply_prompts(
+                [rendered], skip_warmup=True, clear_node_cache=False
+            )
         self.applied = rendered
 
     def describe(self) -> dict[str, Any]:

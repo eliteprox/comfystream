@@ -36,6 +36,7 @@ import logging
 import os
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -60,7 +61,7 @@ from comfystream.capabilities.fal_key import resolve_and_apply_fal_key
 from comfystream.capabilities.receipts import response_headers
 from comfystream.modalities import WorkflowModality
 from comfystream.pipeline import Pipeline
-from comfystream.realtime.gpu import pinned_gpu
+from comfystream.realtime.gpu import named_gpu, pinned_gpu
 from comfystream.realtime.spec import load_realtime_config
 from comfystream.realtime.supervisor import RealtimeSupervisor
 from comfystream.runner_contract import enabled as contract_enabled
@@ -145,6 +146,25 @@ def _av_frame_to_jpeg(frame: av.VideoFrame, *, quality: int = 80) -> bytes:
     return buf.getvalue()
 
 
+def validate_capacity_group(realtime_specs, workflow_gpu: str) -> None:
+    """A contracted capacity group must name GPUs the realtime config manages.
+
+    The v1 rollout allowed exactly one managed GPU. A combined runner spans
+    several GPUs, so any number is accepted as long as every pipeline pins a
+    managed GPU and the workflow surface names one of them.
+    """
+    if not (contract_enabled() and realtime_specs and os.environ.get("COMFYSTREAM_GPU_CAPACITY_GROUP")):
+        return
+    managed_gpus = {spec.gpu for spec in realtime_specs if spec.gpu}
+    unpinned = sorted(spec.name for spec in realtime_specs if not spec.gpu)
+    if unpinned:
+        raise ValueError(f"Capacity-group pipelines must pin a gpu: {unpinned}")
+    if not managed_gpus:
+        raise ValueError("A live capacity group requires at least one managed GPU")
+    if workflow_gpu not in managed_gpus:
+        raise ValueError("COMFYSTREAM_WORKFLOW_GPU must name one of the capacity group's GPUs")
+
+
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="ComfyStream Livepeer live-runner.")
     parser.add_argument("--orchestrator", default=os.environ.get("LIVEPEER_ORCH_URL", "https://localhost:8935"))
@@ -227,6 +247,14 @@ def _parse_args() -> argparse.Namespace:
         "--realtime-usage-log",
         default=os.environ.get("COMFYSTREAM_REALTIME_USAGE_LOG", ""),
         help="JSONL file that receives one usage record per ended realtime session.",
+    )
+    parser.add_argument(
+        "--catalog-config",
+        default=os.environ.get("COMFYSTREAM_CATALOG_CONFIG", ""),
+        help=(
+            "Catalog deployment JSON (the combined role). When set, the catalog "
+            "app is mounted into this server and registers beside the live surface."
+        ),
     )
     return parser.parse_args()
 
@@ -883,10 +911,7 @@ def main() -> None:
         for name, reason in refused:
             log.error("realtime pipeline=%s not registered: %s", name, reason)
     workflow_gpu = os.environ.get("COMFYSTREAM_WORKFLOW_GPU", "")
-    if contract_enabled() and realtime_specs and os.environ.get("COMFYSTREAM_GPU_CAPACITY_GROUP"):
-        managed_gpus = {spec.gpu for spec in realtime_specs if spec.gpu}
-        if len(managed_gpus) != 1 or workflow_gpu not in managed_gpus:
-            raise ValueError("A v1 live capacity group requires one GPU and explicit COMFYSTREAM_WORKFLOW_GPU")
+    validate_capacity_group(realtime_specs, workflow_gpu)
     runner_parts = urlsplit(args.runner_url)
 
     def _new_pipeline() -> Pipeline:
@@ -914,6 +939,9 @@ def main() -> None:
         async def _release(event: Any) -> None:
             await _on_session_release(app, event)
 
+        # The workflow surface serves COMFYSTREAM_WORKFLOW_GPU, which in the
+        # combined role is not necessarily the first visible GPU; only fall
+        # back to CUDA_VISIBLE_DEVICES pinning when no GPU is named.
         app["registration"] = await register_runner(  # Livepeer: 1
             args.orchestrator,
             secret=args.orchSecret,
@@ -925,7 +953,7 @@ def main() -> None:
             currency="usd",
             unit="hour",
             metadata=workflow_envelope() if contract_enabled() else '{"modalities":"workflow-driven","surfaces":["analyze","start_stream","update_stream","ws_stream"]}',
-            gpu=pinned_gpu(),
+            gpu=named_gpu(workflow_gpu) if workflow_gpu else pinned_gpu(),
             on_session_release=_release,
         )
         log.info(
@@ -1008,6 +1036,36 @@ def main() -> None:
     app.router.add_get("/fal/{capability}/schema", _handle_fal_schema)
     app.router.add_post("/fal/{capability}", _handle_fal_execute)
     app.router.add_post("/fal/{capability}/", _handle_fal_execute)
+    if args.catalog_config:
+        # Combined role: the catalog app registers and serves beside the live
+        # surface on this port, with its own multi-GPU clients.
+        from comfystream.capability_client import build_clients, parse_gpus
+        from comfystream.server.catalog_runner import mount as mount_catalog
+
+        state = Path(os.environ.get("COMFYSTREAM_CAPABILITY_STATE", "/state"))
+        for folder in ("inputs", "outputs"):
+            (state / folder).mkdir(parents=True, exist_ok=True)
+        catalog_gpus = (
+            parse_gpus(os.environ["COMFYSTREAM_CATALOG_GPUS"])
+            if os.environ.get("COMFYSTREAM_CATALOG_GPUS")
+            else [os.environ.get("CUDA_VISIBLE_DEVICES", "0")]
+        )
+        catalog_client = build_clients(
+            workspace=args.workspace,
+            input_dir=str(state / "inputs"),
+            output_dir=str(state / "outputs"),
+            capacity_file=os.environ["COMFYSTREAM_CAPACITY_FILE"],
+            gpus=catalog_gpus,
+        )
+        mount_catalog(
+            app,
+            catalog_client,
+            json.loads(Path(args.catalog_config).read_text()),
+            orchestrator=args.orchestrator,
+            secret=args.orchSecret,
+            runner_url=args.runner_url,
+        )
+        log.info("catalog mounted capabilities=%s gpus=%s", catalog_gpus, len(catalog_gpus))
     app.on_startup.append(_on_startup)
     app.on_cleanup.append(_on_cleanup)
     web.run_app(app, host=args.host, port=args.port)

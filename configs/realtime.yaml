@@ -78,6 +78,9 @@ pipelines:
 
   sd-turbo-controlnet:
     pipeline: ../pipelines/streamdiffusion/sd-turbo-controlnet
+    # Pause/fallback choices beyond "default" (slate) and "last" (hold the frame).
+    fallbacks:
+      black: "#000000"
     app: live/sd-turbo-controlnet
     port: 8722
     gpu: GPU-745244ef-3615-57bd-458f-299fe2289f5a  # RTX 3090 Ti; VRAM unmeasured (swaps with the others)
