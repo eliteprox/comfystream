@@ -13,6 +13,32 @@ def archive(path, destination):
         path.rename(destination)
 
 
+def make_filesystem_registration_repeatable(packages):
+    """Let embedded ComfyUI set itself up again inside a warm worker.
+
+    It reimports these modules for later requests, but fsspec's registry outlives
+    them, so the class identity changes and the second registration is refused
+    with a ValueError. Every role embeds ComfyUI, so every role needs this.
+    """
+    for name, old, new in (
+        (
+            "package_filesystem.py",
+            "register_implementation(PkgResourcesFileSystem.protocol, PkgResourcesFileSystem)",
+            "register_implementation(PkgResourcesFileSystem.protocol, PkgResourcesFileSystem, clobber=True)",
+        ),
+        (
+            "setup.py",
+            "        package_filesystem.PkgResourcesFileSystem,\n    )",
+            "        package_filesystem.PkgResourcesFileSystem,\n        clobber=True,\n    )",
+        ),
+    ):
+        module = packages / "comfy/component_model" / name
+        text = module.read_text()
+        if old not in text and new not in text:
+            raise RuntimeError(f"Unsupported ComfyUI filesystem registration: {name}")
+        module.write_text(text.replace(old, new))
+
+
 def main():
     role = sys.argv[1]
     if role not in {"catalog", "live", "ffmpeg"}:
@@ -34,23 +60,7 @@ def main():
     else:
         archive(canonical, Path("/opt/legacy-ComfyStreamNodes"))
         canonical.symlink_to("/opt/migration-source")
-    if role == "ffmpeg":
-        # Embedded ComfyUI reimports this module for subsequent requests. The
-        # fsspec registry outlives that context, so class identity changes.
-        filesystem = packages / "comfy/component_model/package_filesystem.py"
-        old = "register_implementation(PkgResourcesFileSystem.protocol, PkgResourcesFileSystem)"
-        new = "register_implementation(PkgResourcesFileSystem.protocol, PkgResourcesFileSystem, clobber=True)"
-        text = filesystem.read_text()
-        if old not in text and new not in text:
-            raise RuntimeError("Unsupported ComfyUI filesystem registration")
-        filesystem.write_text(text.replace(old, new))
-        setup = packages / "comfy/component_model/setup.py"
-        old = "        package_filesystem.PkgResourcesFileSystem,\n    )"
-        new = "        package_filesystem.PkgResourcesFileSystem,\n        clobber=True,\n    )"
-        text = setup.read_text()
-        if old not in text and new not in text:
-            raise RuntimeError("Unsupported ComfyUI filesystem setup")
-        setup.write_text(text.replace(old, new))
+    make_filesystem_registration_repeatable(packages)
     # File tools need this in grandchildren too. Other roles keep their own
     # request-specific input directories instead of forcing the FFmpeg paths.
     (packages / "comfystream-ffmpeg-paths.pth").write_text(

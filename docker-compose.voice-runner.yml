@@ -1,28 +1,27 @@
-# Attach the ComfyStream voice agent (live/voice-agent) to the running orchestrator,
-# with its LLM (vLLM, Qwen2.5-7B-Instruct-AWQ) on the RTX 4000 Ada.
+# The ComfyStream voice agent (live/voice-agent), attached to a running orchestrator.
+# Deploy it with docs/deploy-voice-agent.md:
 #
-#   LIVEPEER_ORCH_SECRET=... docker compose -f docker-compose.voice-runner.yml up -d --build
+#   docker compose --env-file deploy/voice/<host>.env --env-file <secrets file> \
+#     -f docker-compose.voice-runner.yml up -d
 #
-# Builds on the deployed live-runner image (COMFYSTREAM_LIVE_RUNNER_IMAGE).
-# Set VOICE_LLM_URL / VOICE_LLM_MODEL to use another LLM.
+# Nothing here belongs to one host. A host's settings are in its local file under
+# deploy/voice/, its secrets in a file that stays on the host, and a missing value stops
+# the deployment. The image is built by scripts/build_capability_runtime.py, never here.
 #
-# voice-llm has two users: the voice agent calls it directly on loopback, and
-# voice-llm-register offers it on the network as the `chat` app (configs/voice-llm/).
-# Changing its image, model, context or tool parser changes what the network is
-# told, so update configs/voice-llm/runner.toml with it.
-#
-# LLM: any OpenAI-compatible /v1/chat/completions server. Tool calls need a
-# model and server that support them (vLLM: --enable-auto-tool-choice
-# --tool-call-parser hermes for Qwen2.5).
+# LLM: any OpenAI-compatible /v1/chat/completions server. Tool calls need a model and
+# server that support them. The profile `local-llm` runs one beside the agent: voice-llm
+# (vLLM, Qwen2.5-7B-Instruct-AWQ), which the agent calls on loopback. With the profile
+# `network-chat` as well, voice-llm-register offers it on the network as the `chat` app
+# (configs/voice-llm/). That needs the orchestrator on this host: the app's address there
+# is loopback.
+# Changing its image, model, context or tool parser changes what the network is told, so
+# update configs/voice-llm/runner.toml with it.
 #
 # Media: WebRTC flows browser <-> this host directly (the orchestrator proxies
 # only the /session and /realtime HTTP calls). The host must accept UDP from
 # clients; behind NAT, add a TURN server to VOICE_ICE_SERVERS.
-#
-# GPU: faster-whisper large-v3-turbo needs ~2 GB on the RTX 3090 Ti next to
-# flux-klein. Kokoro TTS runs on CPU through onnxruntime. vLLM takes ~45% of
-# the RTX 4000 Ada (~9 GB) and leaves the rest, plus NVENC/NVDEC, to
-# go-livepeer transcoding.
+
+name: comfystream-voice
 
 services:
   voice-llm:
@@ -30,6 +29,7 @@ services:
     # open advisories (v0.11.0 has remote code execution ones).
     image: vllm/vllm-openai@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34
     container_name: voice-llm
+    profiles: [local-llm]
     restart: unless-stopped
     network_mode: host
     ipc: host
@@ -37,14 +37,14 @@ services:
       - HF_HUB_CACHE=/root/.cache/huggingface/hub
       - HF_HUB_ENABLE_HF_TRANSFER=0
     volumes:
-      - ${COMFYSTREAM_MODELS_DIR:-/livepeer/ai/data/models}/voice-llm-hf:/root/.cache/huggingface/hub
+      - ${COMFYSTREAM_MODELS_DIR:?}/voice-llm-hf:/root/.cache/huggingface/hub
     command:
       - --model=Qwen/Qwen2.5-7B-Instruct-AWQ
       - --revision=b25037543e9394b818fdfca67ab2a00ecc7dd641
       - --served-model-name=qwen2.5-7b-instruct
       - --host=127.0.0.1
       - --port=8000
-      - --gpu-memory-utilization=0.45
+      - --gpu-memory-utilization=${VOICE_LLM_GPU_SHARE:-0.45}
       - --max-model-len=16384
       # The network runner's capacity is 4; the rest is for voice calls.
       - --max-num-seqs=8
@@ -64,13 +64,14 @@ services:
             - capabilities: [gpu]
               driver: nvidia
               device_ids:
-                - "GPU-e2a79bd9-f38b-af53-eb4b-9a7420ed3f1d"
+                - ${VOICE_LLM_GPU_UUID:-${VOICE_GPU_UUID:?}}
 
   # The live runner standard's health check for the network `chat` app: it tests real
   # replies, then follows vLLM's health. It installs its checker at every start.
   voice-llm-ready:
     image: python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753
     container_name: voice-llm-ready
+    profiles: [network-chat]
     restart: unless-stopped
     network_mode: host
     read_only: true
@@ -98,6 +99,7 @@ services:
   voice-llm-register:
     image: python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753
     container_name: voice-llm-register
+    profiles: [network-chat]
     restart: unless-stopped
     network_mode: host
     read_only: true
@@ -108,7 +110,7 @@ services:
       - PYTHONDONTWRITEBYTECODE=1
       - PIP_DISABLE_PIP_VERSION_CHECK=1
       - PIP_ROOT_USER_ACTION=ignore
-      - LIVEPEER_ORCH_URL=${LIVEPEER_ORCH_URL:-https://ai1.eliteencoder.net:8936}
+      - LIVEPEER_ORCH_URL=${LIVEPEER_ORCH_URL:?}
       - LIVEPEER_ORCH_SECRET=${LIVEPEER_ORCH_SECRET:?set LIVEPEER_ORCH_SECRET}
     volumes:
       - ./configs/voice-llm:/config:ro
@@ -123,25 +125,23 @@ services:
         exec python -m comfystream.server.manifest_runner --manifest /config/runner.toml
 
   comfystream-voice-runner:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.voice-runner
-      args:
-        BASE_IMAGE: ${COMFYSTREAM_LIVE_RUNNER_IMAGE:-comfystream-live:d90eae9}
-    image: comfystream-voice-runner:latest
+    # VOICE_REVISION is the commit the image was built from. Its OpenAPI document is
+    # published under the same commit, so the two cannot differ.
+    image: comfystream-voice-runner:${VOICE_REVISION:?}
     container_name: voice-runner-comfystream
     restart: unless-stopped
     network_mode: host
     pull_policy: never
     environment:
-      - NVIDIA_VISIBLE_DEVICES=${COMFYSTREAM_GPU_UUIDS:-GPU-745244ef-3615-57bd-458f-299fe2289f5a}
-      - CUDA_VISIBLE_DEVICES=${COMFYSTREAM_GPU_UUID:-GPU-745244ef-3615-57bd-458f-299fe2289f5a}
+      - NVIDIA_VISIBLE_DEVICES=${VOICE_GPU_UUID:?}
+      - CUDA_VISIBLE_DEVICES=${VOICE_GPU_UUID:?}
       - PYTHONUNBUFFERED=1
       - HF_HUB_CACHE=/workspace/models/hf
-      - VOICE_LLM_URL=${VOICE_LLM_URL:-http://127.0.0.1:8000/v1}
-      - VOICE_LLM_MODEL=${VOICE_LLM_MODEL:-qwen2.5-7b-instruct}
+      - VOICE_LLM_URL=${VOICE_LLM_URL:?}
+      - VOICE_LLM_MODEL=${VOICE_LLM_MODEL:?}
       - VOICE_LLM_API_KEY=${VOICE_LLM_API_KEY:-}
       - VOICE_STT_MODEL=${VOICE_STT_MODEL:-large-v3-turbo}
+      - VOICE_STT_COMPUTE_TYPE=${VOICE_STT_COMPUTE_TYPE:-float16}
       - VOICE_DEFAULT_VOICE=${VOICE_DEFAULT_VOICE:-alloy}
       - VOICE_TTS_DEVICE=${VOICE_TTS_DEVICE:-cpu}
       - VOICE_QWEN_TTS_PATH=${VOICE_QWEN_TTS_PATH:-}
@@ -149,24 +149,25 @@ services:
       - VOICE_CORS_ORIGIN=${VOICE_CORS_ORIGIN:-*}
       - VOICE_STOP_SESSION_ON_HANGUP=${VOICE_STOP_SESSION_ON_HANGUP:-1}
       - VOICE_CONTROL_ORIGINS=${VOICE_CONTROL_ORIGINS:-}
-      # The published voice-agent.openapi.json of this build (docs/voice-agent.md).
-      - VOICE_OPENAPI_URL=${VOICE_OPENAPI_URL:-}
+      - VOICE_OPENAPI_URL=https://github.com/eliteprox/comfystream/releases/download/openapi-${VOICE_REVISION:?}/voice-agent.openapi.json
+      # By the environment, not the command line, where any process list would show it.
+      - LIVEPEER_ORCH_SECRET=${LIVEPEER_ORCH_SECRET:?set it in the secrets file}
     volumes:
       # Whisper weights download once into the shared models volume.
-      - ${COMFYSTREAM_MODELS_DIR:-/livepeer/ai/data/models}/voice-hf:/workspace/models/hf
+      - ${COMFYSTREAM_MODELS_DIR:?}/voice-hf:/workspace/models/hf
     depends_on:
       voice-llm:
         condition: service_healthy
+        required: false  # only where the local-llm profile runs it
     command:
       - --voice-runner
       - --host=0.0.0.0
       - --port=${VOICE_RUNNER_PORT:-8996}
-      - --orchestrator=${LIVEPEER_ORCH_URL:-https://ai1.eliteencoder.net:8936}
-      - --orchSecret=${LIVEPEER_ORCH_SECRET:?set LIVEPEER_ORCH_SECRET}
-      # Orch is host-networked; register loopback like the live-runner.
-      - --runner-url=${VOICE_RUNNER_URL:-http://127.0.0.1:8996}
+      - --orchestrator=${LIVEPEER_ORCH_URL:?}
+      # Where the orchestrator calls this runner: loopback only when both share a host.
+      - --runner-url=${VOICE_RUNNER_URL:?}
       - --capacity=${VOICE_RUNNER_CAPACITY:-1}
-      - --price=${VOICE_RUNNER_PRICE:-0.000001}
+      - --price=${VOICE_RUNNER_PRICE:?USD per hour}
     deploy:
       resources:
         reservations:
@@ -174,4 +175,4 @@ services:
             - capabilities: [gpu]
               driver: nvidia
               device_ids:
-                - "GPU-745244ef-3615-57bd-458f-299fe2289f5a"
+                - ${VOICE_GPU_UUID:?}

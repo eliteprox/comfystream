@@ -33,7 +33,7 @@ server = [
 ]
 live-runner = [
     "nvidia-ml-py>=12",
-    "livepeer-gateway @ git+https://github.com/livepeer/livepeer-python-gateway.git@2017a80c740af5fcb0fef4ee84659af9b07fb90c",
+    "livepeer-gateway @ git+https://github.com/eliteprox/livepeer-python-gateway.git@ae3cb995d0c76ce04578841ac7bb066eb496541b",
     "av",
     "pyyaml",
 ]
