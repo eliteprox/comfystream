@@ -87,7 +87,7 @@ pipelines:
   kind: realtime
   description: SD-Turbo restyle with live depth / soft-edge / color ControlNets
   path: pipelines/streamdiffusion/sd-turbo-controlnet
-  revision: sha256:7aa30d8236295ab0a029e0e31232f6a1ba9754bdf02001ec5c67ad22b962b181
+  revision: sha256:1699659f0c993847c27c52c29a266fc7444105fcf4a70688164dcf0bc1710db1
   backend: comfy_workflow
   model: stabilityai/sd-turbo
   env_group: streamdiffusion

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
@@ -560,14 +561,21 @@ def test_streamdiffusion_builder_compiles_only_and_writes_marker(tmp_path):
     workflow = (
         REPO / "workflows" / "comfystream" / "sd-turbo-controlnet-streamdiffusion-trt-api.json"
     )
-    record = engines.build_streamdiffusion(
-        workflow,
-        "52",
-        str(tmp_path / "engines"),
-        marker,
+    build = dict(
         compute_capability=(8, 6),
         load_pack=lambda workspace: pack,
         create_wrapper=lambda config, **kw: calls.append(kw),
+    )
+    # StreamDiffusion only warns when a ControlNet engine fails to compile.
+    with pytest.raises(RuntimeError, match="ControlNet engines were not built: cn"):
+        engines.build_streamdiffusion(workflow, "52", str(tmp_path / "engines"), marker, **build)
+    assert not marker.exists()
+    cnet = tmp_path / "engines" / "sm86" / "controlnet_cn--min_batch-1--max_batch-4--dyn-384-1024"
+    cnet.mkdir(parents=True)
+    (cnet / "cnet.engine").write_bytes(b"engine")
+    calls.clear()
+    record = engines.build_streamdiffusion(
+        workflow, "52", str(tmp_path / "engines"), marker, **build
     )
     assert calls == [{"compile_engines_only": True}]
     assert built["inputs"]["engine_dir"] == str(tmp_path / "engines" / "sm86")
@@ -773,3 +781,16 @@ def test_param_inputs_must_point_at_real_inputs(tmp_path):
     backend = ComfyWorkflowBackend(spec)
     with pytest.raises(ValueError, match="5.prompt"):
         backend._load_workflow()
+
+
+def test_controlnet_workflow_declares_conditioning_channels():
+    # StreamDiffusion's config fills an unset conditioning_channels with None,
+    # which its engine export cannot size, so every ControlNet states it.
+    workflow = json.loads(
+        (
+            REPO / "workflows" / "comfystream" / "sd-turbo-controlnet-streamdiffusion-trt-api.json"
+        ).read_text()
+    )
+    controlnets = json.loads(workflow["52"]["inputs"]["controlnets_json"])
+    assert controlnets
+    assert all(isinstance(cn.get("conditioning_channels"), int) for cn in controlnets)

@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 CONFIG_CLASS = "ControlNetTRTConfig"
 NODE_PACK = "ComfyUI-StreamDiffusion"
+CONTROLNET_ENGINE = "cnet.engine"
 
 
 def config_inputs(workflow: dict[str, Any], node_id: str) -> dict[str, Any]:
@@ -47,6 +48,16 @@ def config_inputs(workflow: dict[str, Any], node_id: str) -> dict[str, Any]:
 def engine_dir(engine_root: str | Path, compute_capability: tuple[int, int]) -> str:
     major, minor = compute_capability
     return str(Path(engine_root) / f"sm{major}{minor}")
+
+
+def missing_controlnet_engines(engine_dir_path: str | Path, model_ids: list[str]) -> list[str]:
+    """ControlNets with no compiled engine under StreamDiffusion's naming in engine_dir."""
+    root = Path(engine_dir_path)
+    return [
+        model_id
+        for model_id in model_ids
+        if not any(root.glob(f"controlnet_{model_id.replace('/', '_')}--*/{CONTROLNET_ENGINE}"))
+    ]
 
 
 def _load_pack(workspace: Path):
@@ -81,12 +92,18 @@ def build_streamdiffusion(
         from streamdiffusion import create_wrapper_from_config as create_wrapper
     started = time.monotonic()
     create_wrapper(config, compile_engines_only=True)
+    controlnet_ids = [cn.get("model_id") for cn in config.get("controlnets") or []]
+    missing = missing_controlnet_engines(inputs["engine_dir"], controlnet_ids)
+    if missing:
+        # StreamDiffusion logs a failed ControlNet compile as a warning and goes
+        # on with the PyTorch ControlNet, which streams at a few seconds a frame.
+        raise RuntimeError(f"ControlNet engines were not built: {', '.join(missing)}")
     record = {
         "workflow": str(workflow_path),
         "node": node_id,
         "engine_dir": inputs["engine_dir"],
         "model_id": config.get("model_id"),
-        "controlnets": [cn.get("model_id") for cn in config.get("controlnets") or []],
+        "controlnets": controlnet_ids,
         "build_s": round(time.monotonic() - started, 1),
         "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
