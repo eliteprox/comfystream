@@ -22,6 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+ffmpeg = ["livepeer-swarm-publish @ git+https://github.com/eliteprox/runner-app-examples.git@af13cd58a4d6e6fd6360ec898df0ae252284b6e5#subdirectory=packages/swarm-publish"]
 dev = ["pytest", "pytest-cov", "pytest-asyncio", "ruff"]
 server = [
     "pytrickle @ git+https://github.com/livepeer/pytrickle.git@v0.1.8"

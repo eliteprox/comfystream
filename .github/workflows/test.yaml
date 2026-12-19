@@ -74,6 +74,8 @@ jobs:
           pip install '.[dev,live-runner]'
 
       - name: Run tests
+        env:
+          PYTHONPATH: src
         run: pytest --confcutdir=test test --cov --verbose --showlocals
 
       - name: Upload coverage to Codecov

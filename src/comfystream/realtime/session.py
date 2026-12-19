@@ -50,7 +50,7 @@ class StreamSession:
     session_id: str
     in_url: str
     out_url: str
-    output: MediaOutput
+    output: MediaOutput | None
     publisher: MediaPublish
     request: SessionRequest
     # The /stream request; its session headers let the runner release the reservation.
@@ -72,6 +72,7 @@ class StreamSession:
     fallback_total_s: float = 0.0
     inflight_since: float | None = None
     last_pts: int | None = None
+    last_audio_pts: int | None = None
     frames_in: int = 0
     frames_processed: int = 0
     frames_fallback: int = 0
@@ -83,6 +84,7 @@ class StreamSession:
     emit_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     frame_ready: asyncio.Event = field(default_factory=asyncio.Event)
     processor_idle: asyncio.Event = field(default_factory=asyncio.Event)
+    publish_url: str = ""
 
     def pause(self) -> bool:
         if self.status != ACTIVE:
@@ -185,13 +187,18 @@ class StreamSession:
         }
 
 
+# Metered price units, as seconds per unit, for the local cost estimate.
+_SECONDS_PER_UNIT = {"hour": 3600.0, "seconds": 1.0}
+
+
 def usage_record(
     session: StreamSession,
     *,
     reason: str,
     pipeline: dict[str, Any],
-    price_per_hour: float,
+    price: float,
     currency: str,
+    unit: str,
 ) -> dict[str, Any]:
     elapsed = session.elapsed_s()
     paused = session.paused_s()
@@ -213,8 +220,8 @@ def usage_record(
         "fallback_events": session.fallback_events,
         **session.performance(),
         "cost_estimate": {
-            "amount": round(price_per_hour * elapsed / 3600.0, 6),
+            "amount": round(price * elapsed / _SECONDS_PER_UNIT.get(unit, 3600.0), 6),
             "currency": currency,
-            "basis": "advertised price per hour x reserved duration",
+            "basis": f"advertised price per {unit} x reserved duration",
         },
     }
