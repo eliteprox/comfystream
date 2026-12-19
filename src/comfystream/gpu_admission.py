@@ -102,6 +102,7 @@ class SharedGpuLock:
         finally:
             if demand is not None:
                 demand.close()
+            if demand_path is not None:
                 demand_path.unlink(missing_ok=True)
             if not admitted:
                 handle.close()
