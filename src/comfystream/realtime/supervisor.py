@@ -16,6 +16,11 @@ Registrations stay honest: workers report their state and session count, and
 a pipeline that could not load right now (its slot is held by a streaming or
 loading pipeline) is advertised ``busy``, which the orchestrator neither lists
 nor routes. It returns to ``ready`` as soon as the blocker goes idle.
+
+A GPU listed in ``capacity.shared_locks`` is also shared with the batch catalog
+runner. The supervisor holds that lock file while any pipeline is loaded on the
+GPU. Batch demand evicts the idle pipelines and releases it; a stream for a
+pipeline there waits for the batch model to unload first.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from typing import Any, Callable, Iterator
 import aiohttp
 from aiohttp import web
 
+from comfystream.gpu_admission import SharedGpuLock
 from comfystream.realtime.capacity import WarmCapacity
 from comfystream.realtime.spec import RealtimePipelineSpec
 from comfystream.realtime.worker import (
@@ -59,6 +65,7 @@ DEFAULT_RESTART_BACKOFF_S = 10.0
 SHUTDOWN_TIMEOUT_S = 30.0
 # Must stay below the worker's ACQUIRE_TIMEOUT_S so the refusal reaches it.
 EVICT_EXIT_TIMEOUT_S = 90.0
+DEMAND_POLL_S = 0.25
 
 
 def _init_worker(gpu: str) -> None:
@@ -129,6 +136,12 @@ class RealtimeSupervisor:
         # Registration status each live worker was last told to advertise.
         self.advertised: dict[str, str] = {}
         self._reconcile_lock = asyncio.Lock()
+        self._gpu_locks = {
+            gpu: SharedGpuLock(path) for gpu, path in self.capacity.shared_locks.items()
+        }
+        # Pipelines already told to exit for batch demand, until their process is gone.
+        self._yielding: set[str] = set()
+        self._demand_task: asyncio.Task | None = None
         self._background: set[asyncio.Task] = set()
         self._broker: web.AppRunner | None = None
         self._supervisor_url = ""
@@ -217,13 +230,31 @@ class RealtimeSupervisor:
             self.loaded.discard(name)
             self._reports.pop(name, None)
             self._external.pop(name, None)
+            self._release_idle_locks()
         self._schedule_reconcile()
+
+    def _claim(self, gpu: str) -> bool:
+        """Take a shared GPU lock without waiting, unless batch work is waiting for it."""
+        lock = self._gpu_locks.get(gpu)
+        if lock is None:
+            return True
+        return not lock.requested() and lock.try_acquire()
+
+    def _release_idle_locks(self) -> None:
+        occupied = {spec.gpu for spec in self._loaded_specs()}
+        for gpu, lock in self._gpu_locks.items():
+            if gpu not in occupied:
+                lock.release()
 
     def _reserve_warm(self, spec: RealtimePipelineSpec) -> bool:
         """Whether this spawn loads at boot: a warm pipeline that still fits."""
         if spec.name in self.loaded:
             return True
-        if spec.policy == "warm" and self.capacity.refuse(self._loaded_specs(), spec) is None:
+        if (
+            spec.policy == "warm"
+            and self.capacity.refuse(self._loaded_specs(), spec) is None
+            and self._claim(spec.gpu)
+        ):
             self.loaded.add(spec.name)
             return True
         return False
@@ -339,6 +370,15 @@ class RealtimeSupervisor:
                 return None
             if self._closing:
                 return "runner is shutting down"
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + EVICT_EXIT_TIMEOUT_S
+            lock = self._gpu_locks.get(spec.gpu)
+            if lock is not None and not lock.held:
+                logger.info("pipeline=%s waiting for batch work to release gpu %s", name, spec.gpu)
+                try:
+                    await asyncio.wait_for(lock.acquire(), EVICT_EXIT_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    return "batch work on this gpu did not release it in time"
             remaining = self._loaded_specs()
             reason = self.capacity.refuse(remaining, spec)
             self.loaded.add(name)
@@ -360,13 +400,16 @@ class RealtimeSupervisor:
                     reason = self.capacity.refuse(remaining, spec)
             if reason is not None:
                 self.loaded.discard(name)
+                self._release_idle_locks()
                 return f"{reason}; the loaded pipelines are streaming or loading"
             try:
                 await asyncio.wait_for(
-                    asyncio.gather(*(event.wait() for event in exits)), EVICT_EXIT_TIMEOUT_S
+                    asyncio.gather(*(event.wait() for event in exits)),
+                    max(0.0, deadline - loop.time()),
                 )
             except asyncio.TimeoutError:
                 self.loaded.discard(name)
+                self._release_idle_locks()
                 return "an evicted pipeline did not release the gpu in time"
             return None
 
@@ -399,10 +442,41 @@ class RealtimeSupervisor:
 
     async def start(self) -> None:
         await self._start_broker()
+        for name in [name for name in self.specs if name in self.loaded]:
+            if not self._claim(self.specs[name].gpu):
+                logger.info("pipeline=%s starts cold: batch work holds its gpu", name)
+                self.loaded.discard(name)
+        if self._gpu_locks:
+            self._demand_task = asyncio.create_task(self._watch_demand(), name="realtime-demand")
         for spec in self.specs.values():
             self._tasks[spec.name] = asyncio.create_task(
                 self._supervise(spec), name=f"realtime-{spec.name}"
             )
+
+    async def _watch_demand(self) -> None:
+        """Unload idle pipelines from a shared GPU that batch work is waiting for."""
+        timeout = aiohttp.ClientTimeout(total=5)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            while not self._closing:
+                await asyncio.sleep(DEMAND_POLL_S)
+                for gpu, lock in self._gpu_locks.items():
+                    if lock.held and lock.requested():
+                        await self._yield_gpu(session, gpu)
+
+    async def _yield_gpu(self, session: aiohttp.ClientSession, gpu: str) -> None:
+        async with self._acquire_lock:
+            for victim in self._loaded_specs():
+                if (
+                    victim.gpu != gpu
+                    or victim.name in self._external
+                    or victim.name in self._yielding
+                    or self._busy(victim.name)
+                ):
+                    continue
+                if await self._request_evict(session, victim):
+                    logger.info("evicting pipeline=%s for batch work on gpu %s", victim.name, gpu)
+                    self._yielding.add(victim.name)
+            self._release_idle_locks()
 
     async def _supervise(self, spec: RealtimePipelineSpec) -> None:
         while not self._closing:
@@ -434,6 +508,8 @@ class RealtimeSupervisor:
             # Join the process so its CUDA context is gone before the slot is reused.
             await asyncio.to_thread(self._discard, spec.name, True)
             self.loaded.discard(spec.name)
+            self._yielding.discard(spec.name)
+            self._release_idle_locks()
             self._reports.pop(spec.name, None)
             self.advertised.pop(spec.name, None)
             exited.set()
@@ -468,6 +544,10 @@ class RealtimeSupervisor:
 
     async def close(self) -> None:
         self._closing = True
+        if self._demand_task is not None:
+            self._demand_task.cancel()
+            await asyncio.gather(self._demand_task, return_exceptions=True)
+            self._demand_task = None
         for task in list(self._background):
             task.cancel()
         timeout = aiohttp.ClientTimeout(total=5)
@@ -483,6 +563,8 @@ class RealtimeSupervisor:
             await asyncio.gather(*pending, return_exceptions=True)
         for name in list(self._executors):
             self._discard(name)
+        for lock in self._gpu_locks.values():
+            lock.release()
         self._tasks.clear()
         if self._broker is not None:
             await self._broker.cleanup()

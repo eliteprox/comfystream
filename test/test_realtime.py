@@ -214,11 +214,20 @@ def test_repo_config_parses():
             """,
             "unknown keys",
         ),
+        (
+            """
+            capacity:
+              shared_locks: {GPU-a: state/gpu.lock}
+            pipelines:
+              a: {app: x/a, backend: flux_klein, port: 9000}
+            """,
+            "absolute lock file path",
+        ),
     ],
 )
 def test_invalid_configs(tmp_path, body, message):
     with pytest.raises(RealtimeSpecError, match=message):
-        load_realtime_specs(_write(tmp_path, body))
+        load_realtime_config(_write(tmp_path, body))
 
 
 def test_spawn_pins_gpu_env_and_interpreter(tmp_path):

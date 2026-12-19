@@ -86,6 +86,13 @@ capacity demand. Cancellation, failure and shutdown also join the worker. All
 containers sharing a capacity file must support this demand protocol; older clients
 that only wait on the capacity lock cannot request eviction from a warm owner.
 
+The live runner joins the same protocol when its `realtime.yaml` lists the GPU under
+`capacity.shared_locks`, pointing at the catalog's capacity file mounted read-write
+in the live container. The realtime supervisor holds that lock while any pipeline is
+loaded on the GPU. Batch demand evicts its idle pipelines, which respawn cold;
+streaming pipelines finish first. A stream for an unloaded pipeline publishes demand
+and waits for the idle batch worker to unload before it loads.
+
 
 ## Repeatable runner-contract v1 deployment
 

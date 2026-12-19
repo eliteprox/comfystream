@@ -92,7 +92,7 @@ async def test_cancel_joins_worker_before_releasing_capacity(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert worker.joined
-    assert service._file is None
+    assert not service.capacity.held
     assert list((tmp_path / "output").iterdir()) == []
     await service.close()
 
@@ -105,7 +105,7 @@ async def test_competing_client_evicts_idle_resident_and_reclaims_demand(tmp_pat
         old_worker = resident._executor
         await asyncio.wait_for(contender.execute("birefnet", {"image": "test.png"}), 3)
         assert old_worker.joined
-        assert resident._file is None
+        assert not resident.capacity.held
         assert contender._executor is not None
         assert not list(tmp_path.glob("gpu.lock.waiter_*"))
     finally:

@@ -16,8 +16,10 @@ from typing import Any
 
 from stream_pack.catalog import load_catalog
 
+from comfystream.gpu_admission import SharedGpuLock
 
-def _initialize_worker(gpu: str, input_dir: str, output_dir: str) -> None:
+
+def _initialize_worker(gpu: str, input_dir: str, output_dir: str):
     os.environ["CUDA_VISIBLE_DEVICES"] = gpu
     os.environ["STREAM_PACK_INPUT_DIR"] = input_dir
     os.environ["STREAM_PACK_OUTPUT_DIR"] = output_dir
@@ -32,7 +34,7 @@ def _initialize_worker(gpu: str, input_dir: str, output_dir: str) -> None:
     def local_lookup(folder_name, filename, *args, **kwargs):
         paths = folder_paths._folder_names_and_paths()
         path = paths.first_existing_or_none(folder_name, construct_path(filename))
-        if path is not None:
+        if path:
             return str(path)
         root = (Path(os.environ["COMFYUI_CWD"]) / "models" / folder_name).resolve()
         candidate = Path(os.path.abspath(root / filename))
@@ -58,19 +60,6 @@ def _discard_request_output(directory: Path, root: str):
         shutil.rmtree(resolved)
     except FileNotFoundError:
         pass
-
-
-def _try_lock(handle):
-    """Nonblocking lock, also used to distinguish live demand from crash debris."""
-    if os.name == "nt":
-        import msvcrt
-
-        handle.seek(0)
-        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 def parse_gpus(raw: str) -> list[str]:
@@ -202,7 +191,7 @@ class CapabilityClient:
         self.workspace = workspace
         self.input_dir = str(Path(input_dir).resolve())
         self.output_dir = str(Path(output_dir).resolve())
-        self.capacity_file = Path(capacity_file)
+        self.capacity = SharedGpuLock(capacity_file)
         self.gpu = gpu
         self.queue_limit = queue_limit
         self._waiting = 0
@@ -210,23 +199,10 @@ class CapabilityClient:
         self._executor = None
         self._client = None
         self._model = None
-        self._file = None
         self._executor_factory = executor_factory
         self._client_factory = client_factory
         self._configuration_factory = configuration_factory
         self._idle_task = None
-
-    def _capacity_requested(self):
-        for path in self.capacity_file.parent.glob(self.capacity_file.name + ".waiter_*"):
-            try:
-                with path.open("r+b") as handle:
-                    try:
-                        _try_lock(handle)
-                    except OSError:
-                        return True
-            except FileNotFoundError:
-                continue
-        return False
 
     async def _idle_unload(self):
         # Retain weights indefinitely while idle. A competing container signals
@@ -235,7 +211,7 @@ class CapabilityClient:
         while True:
             await asyncio.sleep(0.1)
             async with self._lock:
-                if self._capacity_requested():
+                if self.capacity.requested():
                     await self._stop_worker()
                     return
 
@@ -265,48 +241,11 @@ class CapabilityClient:
             executor.stop()
             await asyncio.to_thread(executor.join)
 
-    async def _acquire_gpu(self):
-        self.capacity_file.parent.mkdir(parents=True, exist_ok=True)
-        handle = self.capacity_file.open("a+b")
-        handle.seek(0)
-        if not handle.read(1):
-            handle.write(b"0")
-            handle.flush()
-        demand = None
-        demand_path = None
-        admitted = False
-        try:
-            while True:
-                try:
-                    _try_lock(handle)
-                    self._file = handle
-                    admitted = True
-                    return
-                except OSError:
-                    if demand is None:
-                        descriptor, name = tempfile.mkstemp(
-                            prefix=self.capacity_file.name + ".waiter_",
-                            dir=self.capacity_file.parent,
-                        )
-                        demand_path = Path(name)
-                        demand = os.fdopen(descriptor, "r+b")
-                        demand.write(b"0")
-                        demand.flush()
-                        _try_lock(demand)
-                    await asyncio.sleep(0.05)
-        finally:
-            if demand is not None:
-                demand.close()
-                demand_path.unlink(missing_ok=True)
-            if not admitted:
-                handle.close()
-
     async def _load(self, capability: str):
         if self._model == capability:
             return
         await self._stop_worker()
-        if self._file is None:
-            await self._acquire_gpu()
+        await self.capacity.acquire()
         executor_factory, client_factory = self._executor_factory, self._client_factory
         configuration_factory = self._configuration_factory
         if executor_factory is None:
@@ -362,9 +301,7 @@ class CapabilityClient:
             interrupted = False
         self._client = None
         self._model = None
-        if self._file is not None:
-            self._file.close()
-            self._file = None
+        self.capacity.release()
         if interrupted:
             raise asyncio.CancelledError
 
