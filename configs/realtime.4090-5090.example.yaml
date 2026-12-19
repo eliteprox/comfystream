@@ -17,6 +17,11 @@ capacity:
     # 4090: FLUX.2 Klein (~17 GB) alone.
     GPU-REPLACE-WITH-4090-UUID: 1
   exclusive: []
+  # The batch catalog runner's COMFYSTREAM_CAPACITY_FILE for the same GPU, as
+  # mounted in this container. A batch request unloads idle live pipelines on
+  # that GPU; the next stream waits for the batch model to unload.
+  shared_locks:
+    GPU-REPLACE-WITH-4090-UUID: /catalog-state/gpu.lock
 
 pipelines:
   flux-klein:

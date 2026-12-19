@@ -21,12 +21,15 @@ class WarmCapacity:
     device id (the same string as a pipeline's ``gpu``). ``exclusive``
     pipelines load alone. ``combinations``, when set, require the loaded set
     to fit inside one listed group. Pipelines are considered in config order.
+    ``shared_locks`` maps a device id to the admission lock file another
+    container (the batch catalog runner) uses for the same GPU.
     """
 
     max_loaded: int = 2
     gpus: dict[str, int] = field(default_factory=dict)
     exclusive: frozenset[str] = frozenset()
     combinations: tuple[frozenset[str], ...] = ()
+    shared_locks: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         from comfystream.realtime.spec import RealtimeSpecError
@@ -36,6 +39,11 @@ class WarmCapacity:
         for gpu, limit in self.gpus.items():
             if limit < 1:
                 raise RealtimeSpecError(f"capacity.gpus[{gpu!r}] must be >= 1")
+        for gpu, path in self.shared_locks.items():
+            if not gpu or not path.startswith("/"):
+                raise RealtimeSpecError(
+                    f"capacity.shared_locks[{gpu!r}] must be an absolute lock file path"
+                )
 
     def refuse(self, loaded: list[RealtimePipelineSpec], spec: RealtimePipelineSpec) -> str | None:
         """Why ``spec`` cannot load beside ``loaded``, or None if it can."""
@@ -82,12 +90,17 @@ def parse_capacity(raw: object, names: set[str]) -> WarmCapacity:
         return WarmCapacity()
     if not isinstance(raw, dict):
         raise RealtimeSpecError("capacity must be a mapping")
-    unknown = set(raw) - {"max_loaded", "gpus", "exclusive", "combinations"}
+    unknown = set(raw) - {"max_loaded", "gpus", "exclusive", "combinations", "shared_locks"}
     if unknown:
         raise RealtimeSpecError(f"capacity: unknown keys {sorted(unknown)}")
     gpus_raw = raw.get("gpus") or {}
     if not isinstance(gpus_raw, dict):
         raise RealtimeSpecError("capacity.gpus must map a gpu id to a max loaded count")
+    locks_raw = raw.get("shared_locks") or {}
+    if not isinstance(locks_raw, dict) or not all(
+        isinstance(path, str) for path in locks_raw.values()
+    ):
+        raise RealtimeSpecError("capacity.shared_locks must map a gpu id to a lock file path")
     exclusive = _name_list(raw.get("exclusive") or [], "capacity.exclusive", names)
     combinations_raw = raw.get("combinations") or []
     if not isinstance(combinations_raw, list):
@@ -103,6 +116,7 @@ def parse_capacity(raw: object, names: set[str]) -> WarmCapacity:
             gpus={str(gpu): int(limit) for gpu, limit in gpus_raw.items()},
             exclusive=frozenset(exclusive),
             combinations=combinations,
+            shared_locks={str(gpu): path for gpu, path in locks_raw.items()},
         )
     except RealtimeSpecError:
         raise
