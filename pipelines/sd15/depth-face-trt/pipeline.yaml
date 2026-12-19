@@ -1,0 +1,93 @@
+# SD1.5 (DreamShaper 8 DMD, 2-step LCM) through a static TensorRT UNet, held to
+# the camera by depth (Depth-Anything TRT) and MediaPipe face ControlNets, with
+# the StreamV2V feature bank for temporal consistency. The workflow's
+# LoadImage / PreviewImage become tensor I/O in ComfyStream.
+# Not yet run as a realtime pipeline: VRAM and cold start are estimates.
+id: sd15.depth-face-trt
+version: 1
+kind: realtime
+description: SD1.5 DMD TensorRT restyle with depth + face ControlNets and feature bank
+workflow: workflow-api.json
+snapshot: snapshot.yaml
+models:
+  - model: dreamshaper-8-dmd-unet
+    type: unet
+    # Formerly aaronb/dreamshaper-8-dmd-1kstep (configs/models.yaml); HF redirects.
+    url: https://huggingface.co/ZeqiangLai/dreamshaper-8-dmd-1kstep/resolve/50ed436ddb2427bd1e62724aa5abc934eda65da0/diffusion_pytorch_model.safetensors
+    paths: [{path: models/unet/dreamshaper-8-dmd-1kstep.safetensors}]
+    hashes: [{hash: "fc3e9552700e0e36d4f872bb4dea568e39b36a16638e927711e9e23adc545afd", type: SHA256}]
+  - model: dreamshaper-8-dmd-unet-config
+    type: unet
+    url: https://huggingface.co/ZeqiangLai/dreamshaper-8-dmd-1kstep/resolve/50ed436ddb2427bd1e62724aa5abc934eda65da0/config.json
+    paths: [{path: models/unet/dreamshaper-8-dmd-1kstep.json}]
+    hashes: [{hash: "dc8890ff47d1afb1be7efcaf5178232105fef95f8bc41b7063fd3af778c9c228", type: SHA256}]
+  - model: clip-text-dreamshaper-8
+    type: text_encoder
+    url: https://huggingface.co/Lykon/dreamshaper-8/resolve/a7e52b98680b1ba8ff7bce97c7f9f2e2e5337917/text_encoder/model.fp16.safetensors
+    paths: [{path: models/text_encoders/CLIPText/model.fp16.safetensors}]
+    hashes: [{hash: "fda1f312e49f667179f53878e6ac717d8f37d6119cc5adb76fba88895b94d0a7", type: SHA256}]
+  - model: controlnet-sd15-depth
+    type: controlnet
+    url: https://huggingface.co/comfyanonymous/ControlNet-v1-1_fp16_safetensors/resolve/ab830a51c5c573a5b85bfdbaa3ae0ab7e1baf5f7/control_v11f1p_sd15_depth_fp16.safetensors
+    paths: [{path: models/controlnet/control_v11f1p_sd15_depth_fp16.safetensors}]
+    hashes: [{hash: "1c4a79aa52fb63f607cb9ff479ea5aa1923b6ceb21267bd14b69bd05d7b617be", type: SHA256}]
+  - model: controlnet-sd15-mediapipe-face
+    type: controlnet
+    url: https://huggingface.co/CrucibleAI/ControlNetMediaPipeFace/resolve/f6ed75cc495674bea8bf7409ef3d0e5bfb7d8c90/control_v2p_sd15_mediapipe_face.safetensors
+    paths: [{path: models/controlnet/control_v2p_sd15_mediapipe_face.safetensors}]
+    hashes: [{hash: "5be501156709895f0b14a7ec76faae7cf0a105f76895252a2c69db541629628f", type: SHA256}]
+  - model: taesd-encoder
+    type: vae_approx
+    url: https://raw.githubusercontent.com/madebyollin/taesd/fdbae2df989db95761f482efb8977e1182fb68d2/taesd_encoder.pth
+    paths: [{path: models/vae_approx/taesd_encoder.pth}]
+    hashes: [{hash: "15bc6128f0ac51c673d3427216082ebfa62402ffc89763af74edfe259b32d49d", type: SHA256}]
+  - model: taesd-decoder
+    type: vae_approx
+    url: https://raw.githubusercontent.com/madebyollin/taesd/fdbae2df989db95761f482efb8977e1182fb68d2/taesd_decoder.pth
+    paths: [{path: models/vae_approx/taesd_decoder.pth}]
+    hashes: [{hash: "02873377c3f4659cd9f9adb2f718dcb434ba4c7bba3af3ee7bb95cbdabe2d3cf", type: SHA256}]
+  - model: depth-anything-v2-vitb-onnx
+    type: onnx
+    url: https://huggingface.co/yuvraj108c/Depth-Anything-2-Onnx/resolve/4bae4e2a0b039cec4439376322c05e1531802c2f/depth_anything_v2_vitb.onnx
+    paths: [{path: models/tensorrt/depth-anything/depth_anything_vitl14.onnx}]
+    hashes: [{hash: "83c9029c09d03d05ee3259405a8e09d7ade7bd663f29f2b7b8c0b06f5f09e554", type: SHA256}]
+x-comfystream:
+  # ComfyUI core samplers + TensorRT/torch.compile packs; MediaPipe needs its
+  # own protobuf, so keep it apart from the StreamDiffusion stack.
+  env_group: sd15
+  requirements:
+    min_vram_mb: 8000
+    min_compute_capability: "8.6"
+  engines:
+    - name: depth-anything
+      output: models/tensorrt/depth-anything/depth_anything_vitl14-fp16.engine
+      inputs: [models/tensorrt/depth-anything/depth_anything_vitl14.onnx]
+      run: [python, "{workspace}/custom_nodes/ComfyUI-Depth-Anything-Tensorrt/export_trt.py",
+            --trt-path, "{output}",
+            --onnx-path, "{workspace}/models/tensorrt/depth-anything/depth_anything_vitl14.onnx"]
+    # Static 512x512 UNet engine; the workflow's TensorRTLoader names it.
+    - name: dreamshaper-static-512
+      output: "output/tensorrt/static-dreamshaper8_SD15_$stat-b-1-h-512-w-512_00001_.engine"
+      inputs: [models/unet/dreamshaper-8-dmd-1kstep.safetensors]
+      run: [python, -m, comfystream.scripts.build_trt, --workspace, "{workspace}",
+            --model, "{workspace}/models/unet/dreamshaper-8-dmd-1kstep.safetensors",
+            --out-engine, "{output}", --width, "512", --height, "512"]
+  realtime:
+    backend: comfy_workflow
+    model: Lykon/dreamshaper-8 (DMD 1k-step)
+    cold_start_s: 60
+    presets:
+      pencil:
+        prompt: beautiful pencil sketch, masterpiece
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+      neon:
+        prompt: neon cyberpunk portrait, glowing magenta and cyan rim light
+    options:
+      params: [prompt, negative_prompt]
+      # CLIPTextEncode takes the prompt on `text`, positive and negative apart.
+      param_inputs:
+        prompt: "5.text"
+        negative_prompt: "6.text"
+      width: 512
+      height: 512

@@ -1,0 +1,59 @@
+# SD-Turbo img2img through StreamDiffusion TensorRT, no ControlNets: the
+# original comfystream/sd-turbo look (light restyle, prompt only).
+id: streamdiffusion.sd-turbo
+version: 1
+kind: realtime
+description: SD-Turbo light restyle (prompt only)
+workflow: ../../../workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json
+snapshot: snapshot.yaml
+models:
+  - model: sd-turbo
+    type: diffusers
+    hf:
+      repo: stabilityai/sd-turbo
+      revision: "b261bac6fd2cf515557d5d0707481eafa0485ec2"
+      allow: ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*",
+              "unet/*", "vae/*"]
+  - model: taesd
+    type: diffusers
+    hf:
+      repo: madebyollin/taesd
+      revision: "614f76814bbe30edbe2e627ace1c2234c81a2c0e"
+x-comfystream:
+  env_group: streamdiffusion
+  requirements:
+    # ~4.5 GB measured on the 3090 Ti at 512x512, 2 steps.
+    min_vram_mb: 5000
+    min_compute_capability: "8.6"
+  engines:
+    - name: streamdiffusion
+      output: "models/ComfyStream--engines/{sm}/.built/{id}-{workflow_sha}.json"
+      run: [python, -m, comfystream.pipelines.engines, streamdiffusion,
+            --workflow, "{workflow}", --node, "52",
+            --engine-root, "{workspace}/models/ComfyStream--engines",
+            --workspace, "{workspace}", --output, "{output}"]
+  realtime:
+    backend: comfy_workflow
+    model: stabilityai/sd-turbo
+    # ~30 s with cached TensorRT engines.
+    cold_start_s: 30
+    env:
+      HF_HUB_CACHE: /workspace/ComfyUI/models
+      HF_HUB_OFFLINE: "1"
+    presets:
+      neon-stage:
+        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
+        negative_prompt: blurry, low quality, distorted
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+        negative_prompt: blurry, low quality, photo
+      anime:
+        prompt: masterpiece, high quality, detailed anime character
+        negative_prompt: blurry, low quality, distorted, 3d render
+    options:
+      engine_root: /workspace/ComfyUI/models/ComfyStream--engines
+      prompt_nodes: ["59"]
+      # The config node renders at the pipeline width/height (engines are dynamic).
+      size_nodes: ["52"]
+      width: 512
+      height: 512

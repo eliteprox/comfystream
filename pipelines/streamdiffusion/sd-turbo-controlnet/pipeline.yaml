@@ -58,8 +58,16 @@ x-comfystream:
       run: [python, "{workspace}/custom_nodes/ComfyUI-Depth-Anything-Tensorrt/export_trt.py",
             --trt-path, "{output}",
             --onnx-path, "{workspace}/models/tensorrt/depth-anything/depth_anything_vitl14.onnx"]
-    # UNet / VAE / ControlNet engines are dynamic-shape (384-1024 px, batch 1-4)
-    # and are built by StreamDiffusion itself on the first load per GPU arch.
+    # UNet+ControlNet, VAE encoder/decoder: dynamic-shape (384-1024 px, batch
+    # 1-4), built once per GPU arch into the engine_root/sm<cc> the runtime uses,
+    # so the first stream on a new GPU no longer compiles them. Needs the depth
+    # engine first (the depth_tensorrt preprocessor loads it).
+    - name: streamdiffusion
+      output: "models/ComfyStream--engines/{sm}/.built/{id}-{workflow_sha}.json"
+      run: [python, -m, comfystream.pipelines.engines, streamdiffusion,
+            --workflow, "{workflow}", --node, "52",
+            --engine-root, "{workspace}/models/ComfyStream--engines",
+            --workspace, "{workspace}", --output, "{output}"]
   realtime:
     backend: comfy_workflow
     model: stabilityai/sd-turbo
@@ -89,6 +97,8 @@ x-comfystream:
     options:
       engine_root: /workspace/ComfyUI/models/ComfyStream--engines
       prompt_nodes: ["59"]
+      # The config node renders at the pipeline width/height (engines are dynamic).
+      size_nodes: ["52"]
       params: [prompt, negative_prompt, t_index_list, guidance_scale, delta,
                depth_scale, soft_edge_scale, color_scale, prompt_transition_s]
       # Flat param -> index in the workflow's controlnets_json list.

@@ -1,0 +1,65 @@
+# SDXL-Turbo img2img through StreamDiffusion TensorRT. Same graph as sd-turbo
+# with the SDXL UNet (StreamDiffusion detects SDXL from the model and exports
+# its UNet with the added time/text conditioning). Not yet run on a GPU: VRAM,
+# cold start and default timesteps are estimates to replace with measurements.
+id: streamdiffusion.sdxl-turbo
+version: 1
+kind: realtime
+description: SDXL-Turbo restyle at 512x512 (dynamic engines serve 384-1024)
+workflow: workflow-api.json
+snapshot: snapshot.yaml
+models:
+  - model: sdxl-turbo
+    type: diffusers
+    hf:
+      repo: stabilityai/sdxl-turbo
+      revision: "71153311d3dbb46851df1931d3ca6e939de83304"
+      allow: ["model_index.json", "scheduler/*", "text_encoder/config.json",
+              "text_encoder/model.safetensors", "text_encoder_2/config.json",
+              "text_encoder_2/model.safetensors", "tokenizer/*", "tokenizer_2/*",
+              "unet/config.json", "unet/diffusion_pytorch_model.safetensors",
+              "vae/config.json", "vae/diffusion_pytorch_model.safetensors"]
+  - model: taesdxl
+    type: diffusers
+    hf:
+      repo: madebyollin/taesdxl
+      revision: "b20258aaef75ef61e659c1e0f14f251cf0ad153e"
+x-comfystream:
+  env_group: streamdiffusion
+  requirements:
+    # Estimate (SDXL UNet engine + TAESDXL at 512x512, batch <= 4); measure.
+    min_vram_mb: 14000
+    min_compute_capability: "8.6"
+  engines:
+    - name: streamdiffusion
+      output: "models/ComfyStream--engines/{sm}/.built/{id}-{workflow_sha}.json"
+      run: [python, -m, comfystream.pipelines.engines, streamdiffusion,
+            --workflow, "{workflow}", --node, "52",
+            --engine-root, "{workspace}/models/ComfyStream--engines",
+            --workspace, "{workspace}", --output, "{output}"]
+  realtime:
+    backend: comfy_workflow
+    model: stabilityai/sdxl-turbo
+    # Estimate with engines pre-built; measure.
+    cold_start_s: 60
+    env:
+      HF_HUB_CACHE: /workspace/ComfyUI/models
+      HF_HUB_OFFLINE: "1"
+    presets:
+      neon-stage:
+        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
+        negative_prompt: blurry, low quality, distorted
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+        negative_prompt: blurry, low quality, photo
+      cinematic:
+        prompt: cinematic film still, dramatic lighting, shallow depth of field, rich color
+        negative_prompt: blurry, low quality, cartoon
+    options:
+      engine_root: /workspace/ComfyUI/models/ComfyStream--engines
+      prompt_nodes: ["59"]
+      # The config node renders at the pipeline width/height (engines are dynamic).
+      size_nodes: ["52"]
+      params: [prompt, negative_prompt, t_index_list, guidance_scale, delta, prompt_transition_s]
+      width: 512
+      height: 512

@@ -18,7 +18,7 @@ from typing import Any
 
 from aiohttp import web
 
-from comfystream.realtime.params import ParamError, validate_params
+from comfystream.realtime.params import ParamError, spec_params, validate_params
 from comfystream.realtime.spec import DEFAULT_FALLBACK, LAST_FRAME_FALLBACK, RealtimePipelineSpec
 
 METADATA_ID_KEYS = ("room_id", "venue_id", "customer_id", "booking_id")
@@ -157,7 +157,8 @@ def parse_session_request(
     control_keys = START_KEYS if start else UPDATE_KEYS
     raw_params = {key: value for key, value in body.items() if key not in control_keys}
     try:
-        params = validate_params(spec.backend, raw_params, spec.options.get("params"))
+        names, extra = spec_params(spec.options)
+        params = validate_params(spec.backend, raw_params, names, extra)
     except ParamError as exc:
         raise ApiError(400, exc.code, exc.message, exc.field) from exc
     fallbacks = {DEFAULT_FALLBACK: "", LAST_FRAME_FALLBACK: "", **spec.fallbacks}

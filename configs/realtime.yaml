@@ -41,45 +41,28 @@ capacity:
   exclusive: []
 
 pipelines:
+  # What each pipeline is (workflow, node packs, models, engines, params,
+  # presets) lives in its manifest under pipelines/; each entry here says where
+  # and how it runs. Provision with:
+  #   python -m comfystream.pipelines.provision configs/realtime.yaml
   flux-klein:
+    pipeline: ../pipelines/flux/flux-klein
     app: live/flux-klein
-    backend: comfy_workflow
     port: 8720
     gpu: GPU-745244ef-3615-57bd-458f-299fe2289f5a  # RTX 3090 Ti, ~16.5 GB
     # The resident pipeline: loads at boot and holds the 3090 Ti's single slot.
     policy: warm
     # Raise once the FluxKleinStream node keeps prompt and feedback per session.
     capacity: 1
-    model: black-forest-labs/FLUX.2-klein-4B
-    cold_start_s: 20
     session_idle_timeout_s: 15
     # USD per hour; the orchestrator advertises it per second.
     price: 0.35
     currency: usd
     unit: hour
-    presets:
-      neon-stage:
-        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
-        input_blend: 0.4
-      watercolor:
-        prompt: a soft watercolor painting, flowing pastel colors, paper texture
-        input_blend: 0.6
-      cosmic:
-        prompt: a cosmic nebula, swirling galaxies, shimmering stars, deep space colors
-        input_blend: 0.3
-    env:
-      HF_HUB_CACHE: /workspace/flux-klein/models/hf
-      HF_HUB_OFFLINE: "1"
-    options:
-      workflow: workflows/comfystream/flux-klein-api.json
-      prompt_nodes: ["2"]
-      params: [prompt, seed, input_blend]
-      width: 384
-      height: 384
 
   sd-turbo:
+    pipeline: ../pipelines/streamdiffusion/sd-turbo
     app: live/sd-turbo
-    backend: comfy_workflow
     port: 8721
     gpu: GPU-745244ef-3615-57bd-458f-299fe2289f5a  # RTX 3090 Ti, ~4.5 GB (swaps with flux-klein)
     # Loads on its first stream by evicting an idle flux-klein, and stays loaded
@@ -87,38 +70,13 @@ pipelines:
     policy: cold
     # The StreamDiffusion TensorRT workflow runs one stream at a time.
     capacity: 1
-    model: stabilityai/sd-turbo
-    # ~30 s with cached TensorRT engines; a new GPU arch builds them once (~6 min).
-    cold_start_s: 30
     session_idle_timeout_s: 15
     # USD per hour; the orchestrator advertises it per second.
     price: 0.35
     currency: usd
     unit: hour
-    presets:
-      neon-stage:
-        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
-        negative_prompt: blurry, low quality, distorted
-      watercolor:
-        prompt: a soft watercolor painting, flowing pastel colors, paper texture
-        negative_prompt: blurry, low quality, photo
-      anime:
-        prompt: masterpiece, high quality, detailed anime character
-        negative_prompt: blurry, low quality, distorted, 3d render
-    env:
-      HF_HUB_CACHE: /workspace/ComfyUI/models
-      HF_HUB_OFFLINE: "1"
-    options:
-      workflow: workflows/comfystream/sd-turbo-streamdiffusion-trt-api.json
-      engine_root: /workspace/ComfyUI/models/ComfyStream--engines
-      prompt_nodes: ["59"]
-      width: 512
-      height: 512
 
   sd-turbo-controlnet:
-    # What the pipeline is (workflow, nodes, models, engines, params, presets)
-    # lives in its manifest; this entry only says where and how it runs.
-    # Provision with: comfystream-provision configs/realtime.yaml
     pipeline: ../pipelines/streamdiffusion/sd-turbo-controlnet
     app: live/sd-turbo-controlnet
     port: 8722

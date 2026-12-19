@@ -182,15 +182,65 @@ def _coerce(name: str, param: Param, value: Any) -> Any:
     return value
 
 
-def schema_for(backend: str, names: list[str] | None = None) -> dict[str, Param]:
-    """Params a workflow accepts. ``names`` overrides the backend default."""
+KINDS = {"str": str, "int": int, "float": float, "list": list}
+PARAM_FIELDS = {"type", "description", "minimum", "maximum", "allow_empty", "max_chars",
+                "choices", "max_items"}
+
+
+def params_from_json(raw: Any) -> dict[str, Param]:
+    """Pipeline-defined params (``options.param_schema``): name -> {type, description, ...}.
+
+    ``list`` params are ascending int lists (minimum/maximum bound each item).
+    Raises ParamError on a malformed definition.
+    """
+    if not raw:
+        return {}
+    if not isinstance(raw, dict):
+        raise ParamError("invalid_schema", "param_schema", "param_schema must be a mapping")
+    out: dict[str, Param] = {}
+    for name, spec in raw.items():
+        name = str(name)
+        if not isinstance(spec, dict):
+            raise ParamError("invalid_schema", name, f"{name}: definition must be a mapping")
+        unknown = set(spec) - PARAM_FIELDS
+        if unknown:
+            raise ParamError("invalid_schema", name, f"{name}: unknown fields {sorted(unknown)}")
+        kind = KINDS.get(str(spec.get("type", "")))
+        if kind is None:
+            raise ParamError("invalid_schema", name, f"{name}: type must be one of {sorted(KINDS)}")
+        description = str(spec.get("description", "")).strip()
+        if not description:
+            raise ParamError("invalid_schema", name, f"{name}: description is required")
+        choices = spec.get("choices")
+        out[name] = Param(
+            kind,
+            description,
+            minimum=spec.get("minimum"),
+            maximum=spec.get("maximum"),
+            allow_empty=bool(spec.get("allow_empty", False)),
+            max_chars=spec.get("max_chars"),
+            choices=tuple(str(item) for item in choices) if choices else None,
+            max_items=spec.get("max_items"),
+        )
+    return out
+
+
+def schema_for(
+    backend: str, names: list[str] | None = None, extra: dict[str, Param] | None = None
+) -> dict[str, Param]:
+    """Params a workflow accepts. ``names`` overrides the backend default.
+
+    ``extra`` holds the pipeline's own definitions (from options.param_schema);
+    they win over the shared catalog for this pipeline only.
+    """
     if not names:
-        return PARAM_SCHEMAS[backend]
+        return {**PARAM_SCHEMAS[backend], **(extra or {})}
     catalog: dict[str, Param] = {}
     for schema in PARAM_SCHEMAS.values():
         catalog.update(schema)
     # The backend's own definition wins when names are shared (prompt length differs).
     catalog.update(PARAM_SCHEMAS[backend])
+    catalog.update(extra or {})
     missing = [name for name in names if name not in catalog]
     if missing:
         raise ParamError(
@@ -202,10 +252,13 @@ def schema_for(backend: str, names: list[str] | None = None) -> dict[str, Param]
 
 
 def validate_params(
-    backend: str, raw: dict[str, Any], names: list[str] | None = None
+    backend: str,
+    raw: dict[str, Any],
+    names: list[str] | None = None,
+    extra: dict[str, Param] | None = None,
 ) -> dict[str, Any]:
     """Return the validated params, rejecting names the backend does not accept."""
-    schema = schema_for(backend, names)
+    schema = schema_for(backend, names, extra)
     out: dict[str, Any] = {}
     for name, value in raw.items():
         param = schema.get(name)
@@ -219,5 +272,15 @@ def validate_params(
     return out
 
 
-def schema_json(backend: str, names: list[str] | None = None) -> dict[str, Any]:
-    return {name: param.to_json() for name, param in schema_for(backend, names).items()}
+def schema_json(
+    backend: str, names: list[str] | None = None, extra: dict[str, Param] | None = None
+) -> dict[str, Any]:
+    return {name: param.to_json() for name, param in schema_for(backend, names, extra).items()}
+
+
+def spec_params(options: dict[str, Any]) -> tuple[list[str] | None, dict[str, Param]]:
+    """(names, extra) for a pipeline spec's options."""
+    names = options.get("params")
+    return (names if isinstance(names, list) else None), params_from_json(
+        options.get("param_schema")
+    )

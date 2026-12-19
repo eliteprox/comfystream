@@ -9,21 +9,29 @@ import json
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import TYPE_CHECKING, Any, Mapping, cast
 
 import av
 import numpy as np
 import torch
 
-from comfystream.pipeline import Pipeline
-from comfystream.realtime.params import ParamError
+from comfystream.realtime.params import ParamError, schema_for, spec_params
 from comfystream.realtime.spec import RealtimePipelineSpec
+
+if TYPE_CHECKING:
+    from comfystream.pipeline import Pipeline
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 PROMPT_PARAMS = ("prompt", "negative_prompt")
 TEXT_PARAMS = {"prompt", "negative_prompt"}
 # Sampler input carrying every ControlNet strength as JSON {"<index>": scale}.
 SCALES_INPUT = "conditioning_scales"
+IO_CONVERSIONS = {
+    "LoadImage": "LoadTensor",
+    "PrimaryInputLoadImage": "LoadTensor",
+    "PreviewImage": "SaveTensor",
+    "SaveImage": "SaveTensor",
+}
 # The first frame loads models and may build TensorRT engines for a new GPU arch.
 FIRST_FRAME_TIMEOUT_S = 1800.0
 
@@ -63,6 +71,24 @@ class ComfyWorkflowBackend:
         if unknown:
             raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
         self.max_t_index: int | None = None
+        self.size_nodes = [str(node) for node in options.get("size_nodes", [])]
+        # Param -> (node id, input name) for params whose node input is named
+        # differently or lives on another node (e.g. prompt -> CLIPTextEncode.text).
+        self.param_inputs: dict[str, tuple[str, str]] = {}
+        for name, target in (options.get("param_inputs") or {}).items():
+            node, _, input_name = str(target).partition(".")
+            if not node or not input_name:
+                raise ValueError(f"{spec.name}: param_inputs.{name} must be '<node>.<input>'")
+            self.param_inputs[str(name)] = (node, input_name)
+        unknown = sorted(set(self.param_inputs) - set(self.param_names))
+        if unknown:
+            raise ValueError(f"{spec.name}: param_inputs {unknown} are not in options.params")
+        names, extra = spec_params(options)
+        self.list_params = {
+            name
+            for name, param in schema_for(spec.backend, names or self.param_names, extra).items()
+            if param.kind is list
+        }
         self.blacklist_custom_nodes = list(
             options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
         )
@@ -96,9 +122,13 @@ class ComfyWorkflowBackend:
         out: dict[str, Any] = {}
         scales = self._base_scales(inputs)
         for key, value in self.params.items():
+            if key in self.param_inputs:
+                continue
             if key in self.controlnet_params:
                 scales[str(self.controlnet_params[key])] = float(value)
-            elif key == "t_index_list":
+            elif isinstance(value, list):
+                # List params (t_index_list, pipeline-defined lists) reach the
+                # node as the comma-separated STRING input it parses.
                 out[key] = ",".join(str(int(item)) for item in value)
             else:
                 out[key] = value
@@ -111,6 +141,12 @@ class ComfyWorkflowBackend:
         for node_id in self._prompt_targets():
             inputs = workflow[node_id]["inputs"]
             inputs.update(self._node_inputs(inputs))
+        for key, (node_id, input_name) in self.param_inputs.items():
+            if key in self.params:
+                value = self.params[key]
+                if isinstance(value, list):
+                    value = ",".join(str(int(item)) for item in value)
+                workflow[node_id]["inputs"][input_name] = value
         return workflow
 
     def _read_defaults(self, inputs: Mapping[str, Any]) -> dict[str, Any]:
@@ -128,7 +164,7 @@ class ComfyWorkflowBackend:
                 continue
             elif key in TEXT_PARAMS:
                 defaults[key] = str(inputs[key])
-            elif key == "t_index_list":
+            elif key in self.list_params:
                 defaults[key] = [int(item) for item in str(inputs[key]).split(",") if item.strip()]
             else:
                 defaults[key] = inputs[key]
@@ -153,6 +189,14 @@ class ComfyWorkflowBackend:
             for node in workflow.values():
                 if "engine_dir" in node.get("inputs", {}):
                     node["inputs"]["engine_dir"] = engine_dir
+        # Nodes that own the generation size (e.g. StreamDiffusion's config node)
+        # follow the pipeline's width/height, so one workflow serves several
+        # resolutions; StreamDiffusion's dynamic engines cover 384-1024 px.
+        for node_id in self.size_nodes:
+            if node_id not in workflow:
+                raise ValueError(f"{self.workflow_path.name}: size node {node_id} not found")
+            workflow[node_id]["inputs"]["width"] = self.width
+            workflow[node_id]["inputs"]["height"] = self.height
         self.workflow = workflow
         steps = [
             int(node["inputs"]["num_inference_steps"])
@@ -161,13 +205,27 @@ class ComfyWorkflowBackend:
         ]
         self.max_t_index = min(steps) - 1 if steps else None
         targets = self._prompt_targets()
-        if targets:
-            self._defaults = self._read_defaults(workflow[targets[0]]["inputs"])
+        self._defaults = self._read_defaults(workflow[targets[0]]["inputs"]) if targets else {}
+        for key, (node_id, input_name) in self.param_inputs.items():
+            inputs = workflow.get(node_id, {}).get("inputs", {})
+            if input_name not in inputs:
+                raise ValueError(
+                    f"{self.workflow_path.name}: param_inputs.{key} -> {node_id}.{input_name} "
+                    "is not a node input"
+                )
+            value = inputs[input_name]
+            if key in self.list_params:
+                value = [int(item) for item in str(value).split(",") if item.strip()]
+            elif key in TEXT_PARAMS:
+                value = str(value)
+            self._defaults[key] = value
         self._check(self._defaults)
         self.params = dict(self._defaults)
 
     async def load(self) -> None:
         self._load_workflow()
+        from comfystream.pipeline import Pipeline
+
         self.pipeline = Pipeline(
             width=self.width,
             height=self.height,
@@ -194,7 +252,11 @@ class ComfyWorkflowBackend:
 
     def _require_workflow_active(self) -> None:
         """Fail the load when ComfyStream fell back to its passthrough workflow."""
-        expected = {node["class_type"] for node in self.workflow.values()}
+        # ComfyStream swaps image I/O nodes for tensor I/O (utils.convert_prompt).
+        expected = {
+            IO_CONVERSIONS.get(node["class_type"], node["class_type"])
+            for node in self.workflow.values()
+        }
         active = self.pipeline.client.current_prompts if self.pipeline else []
         running = {
             node["class_type"]

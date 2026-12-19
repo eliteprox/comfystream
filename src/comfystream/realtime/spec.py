@@ -13,7 +13,7 @@ from typing import Any, Literal
 import yaml
 
 from comfystream.realtime.capacity import WarmCapacity, parse_capacity
-from comfystream.realtime.params import ParamError, validate_params
+from comfystream.realtime.params import ParamError, params_from_json, validate_params
 
 WarmPolicy = Literal["warm", "cold"]
 BACKENDS = {
@@ -174,7 +174,11 @@ def _parse_spec(name: str, raw: Any) -> RealtimePipelineSpec:
         session_idle_timeout_s=float(raw.get("session_idle_timeout_s", 15.0)),
         fallback_after_s=float(raw.get("fallback_after_s", 2.0)),
         presets=_parse_presets(
-            name, str(raw["backend"]), raw.get("presets") or {}, _param_names(raw)
+            name,
+            str(raw["backend"]),
+            raw.get("presets") or {},
+            _param_names(raw),
+            _param_schema(name, raw),
         ),
         fallbacks=_parse_fallbacks(name, raw.get("fallbacks") or {}),
         env={str(key): str(value) for key, value in (raw.get("env") or {}).items()},
@@ -215,8 +219,20 @@ def _param_names(raw: dict[str, Any]) -> list[str] | None:
     return [str(item) for item in names]
 
 
+def _param_schema(name: str, raw: dict[str, Any]) -> dict[str, Any]:
+    options = raw.get("options") or {}
+    try:
+        return params_from_json(options.get("param_schema") if isinstance(options, dict) else None)
+    except ParamError as exc:
+        raise RealtimeSpecError(f"{name}: options.param_schema: {exc.message}") from exc
+
+
 def _parse_presets(
-    name: str, backend: str, raw: Any, names: list[str] | None = None
+    name: str,
+    backend: str,
+    raw: Any,
+    names: list[str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     if not isinstance(raw, dict):
         raise RealtimeSpecError(f"{name}: presets must map preset name -> params")
@@ -225,7 +241,7 @@ def _parse_presets(
         if not isinstance(params, dict) or not params:
             raise RealtimeSpecError(f"{name}: preset {preset!r} must be a non-empty mapping")
         try:
-            presets[str(preset)] = validate_params(backend, params, names)
+            presets[str(preset)] = validate_params(backend, params, names, extra)
         except ParamError as exc:
             raise RealtimeSpecError(f"{name}: preset {preset!r}: {exc.message}") from exc
     return presets
