@@ -178,8 +178,8 @@ class CapabilityClient:
     async def _acquire_gpu(self):
         self.capacity_file.parent.mkdir(parents=True, exist_ok=True)
         handle = self.capacity_file.open("a+b")
-        handle.seek(0)
-        if not handle.read(1):
+        # A Windows lock denies other readers access to byte zero. Inspect metadata only.
+        if os.fstat(handle.fileno()).st_size == 0:
             handle.write(b"0")
             handle.flush()
         demand = None

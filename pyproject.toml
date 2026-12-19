@@ -8,6 +8,7 @@ description = "Build Live AI Video with ComfyUI"
 version = "0.1.8"
 license = { file = "LICENSE" }
 dependencies = [
+    "configargparse<1.10",
     "asyncio",
     "setuptools>=70,<81",
     "stream-pack @ git+https://github.com/livepeer/ComfyUI-Stream-Pack.git@6a305c4d86aa0176e4818b6534c12f1b8f11006e",
