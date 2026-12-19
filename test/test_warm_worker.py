@@ -109,3 +109,11 @@ assert sys.modules["comfy.nodes_context"] is nodes_context, "comfy.nodes_context
         [sys.executable, "-c", script], capture_output=True, text=True, cwd=REPO / "test"
     )
     assert result.returncode == 0, result.stderr[-3000:]
+
+
+def test_live_workers_never_load_the_comfystream_checkout():
+    from comfystream.realtime.comfy_backend import excluded_custom_nodes
+
+    assert "ComfyStreamNodes" in excluded_custom_nodes()
+    # A pipeline that sets its own blacklist still keeps the checkout out.
+    assert {"ComfyStreamNodes", "ComfyUI-Manager", "Other"} <= set(excluded_custom_nodes(["Other"]))

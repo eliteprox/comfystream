@@ -47,3 +47,28 @@ def test_an_unknown_comfyui_stops_the_build(packages):
     (packages / "comfy/component_model/setup.py").write_text("")
     with pytest.raises(RuntimeError, match="setup.py"):
         configure["make_filesystem_registration_repeatable"](packages)
+
+
+def test_stream_pack_node_pack_registers_media_io_without_comfystream(tmp_path):
+    """Workers get the I/O nodes from Stream Pack, never from the ComfyStream checkout."""
+    import subprocess
+    import sys
+
+    pack = tmp_path / "stream_pack_service"
+    pack.mkdir()
+    (pack / "__init__.py").write_text(configure["STREAM_PACK_SERVICE_INIT"])
+    script = f"""
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("stream_pack_service", {str(pack / "__init__.py")!r})
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+names = set(module.NODE_CLASS_MAPPINGS)
+expected = {{"LoadTensor", "SaveTensor", "LoadAudioTensor", "SaveAudioTensor", "SaveTextTensor",
+            "InvertImage", "FluxKleinStream", "LoadVideoFrame", "StreamPackInput"}}
+assert expected <= names, expected - names
+assert module.NODE_CLASS_MAPPINGS["LoadTensor"].__module__ == "stream_pack.legacy.load_tensor"
+leaked = sorted(name for name in sys.modules if name == "comfystream" or name.startswith("comfystream."))
+assert not leaked, leaked
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-3000:]

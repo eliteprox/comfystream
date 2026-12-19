@@ -226,7 +226,7 @@ class ComfyStreamClient:
         if clear_node_cache:
             await self.comfy_client.clear_cache(unload_models=False)
         self.comfy_client.history.clear()
-        await asyncio.get_running_loop().run_in_executor(self._process_executor, scrub_worker)
+        await self.scrub_worker()
         while not self.channels.image_inputs.empty():
             self.channels.image_inputs.get()
 
@@ -241,6 +241,10 @@ class ComfyStreamClient:
 
         while not self.channels.text_outputs.empty():
             await self.channels.text_outputs.get()
+
+    async def scrub_worker(self) -> None:
+        """Reset per-customer node state inside the ComfyUI worker process."""
+        await asyncio.get_running_loop().run_in_executor(self._process_executor, scrub_worker)
 
     async def stop_prompts_immediately(self):
         """Stop scheduling prompts and wait for the one in the worker to finish."""

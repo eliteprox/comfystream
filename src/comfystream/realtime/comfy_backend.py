@@ -32,6 +32,14 @@ IO_CONVERSIONS = {
 }
 # The first frame loads models and may build TensorRT engines for a new GPU arch.
 FIRST_FRAME_TIMEOUT_S = 1800.0
+# Custom node folders an embedded worker never loads. ComfyStreamNodes is this
+# checkout: ComfyStream orchestrates ComfyUI from outside, and the media I/O nodes
+# come from Stream Pack's own node pack.
+EXCLUDED_CUSTOM_NODES = ("ComfyUI-Manager", "ComfyStreamNodes")
+
+
+def excluded_custom_nodes(extra: list[str] | None = None) -> list[str]:
+    return list(dict.fromkeys([*EXCLUDED_CUSTOM_NODES, *(extra or [])]))
 
 
 def _resolve(path: str) -> Path:
@@ -87,8 +95,8 @@ class ComfyWorkflowBackend:
             for name, param in schema_for(spec.backend, names or self.param_names, extra).items()
             if param.kind is list
         }
-        self.blacklist_custom_nodes = list(
-            options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
+        self.blacklist_custom_nodes = excluded_custom_nodes(
+            options.get("blacklist_custom_nodes")
         )
         # Frames pushed through the graph outside any session, at load and after each
         # session. 0 means one frame per denoising step in t_index_list (at least one),
@@ -294,13 +302,10 @@ class ComfyWorkflowBackend:
         """
         self.reset()
         await self.apply(self.defaults(), session_id)
-        try:
-            from nodes.tensor_utils.flux_klein_stream import reset_session
-        except ImportError:
-            pass
-        else:
-            reset_session()
         if self.pipeline is not None:
+            # Node state (e.g. FluxKleinStream's prompt and feedback) lives in the
+            # ComfyUI process, so it is reset there.
+            await self.pipeline.client.scrub_worker()
             await self.warm()
 
     async def close(self) -> None:
