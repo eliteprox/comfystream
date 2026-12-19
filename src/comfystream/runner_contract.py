@@ -64,7 +64,13 @@ def realtime_envelope(spec, *, compute, startup_s):
             "sse",
         )
     }
-    operations["stream"] = {"stop": "/stop", "channels": {"in": ["video"], "out": ["video"]}}
+    # The stream's media rides Trickle, which Livepeer Node does not count as session activity, so a
+    # gateway keeps the session alive with GET /health through the session proxy (optional key).
+    operations["stream"] = {
+        "stop": "/stop",
+        "keepalive": "/health",
+        "channels": {"in": ["video"], "out": ["video"]},
+    }
     attributes = {"compute": compute, "estimated_startup_s": startup_s}
     return envelope(
         "comfystream.live.v1",

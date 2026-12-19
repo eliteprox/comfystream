@@ -249,8 +249,8 @@ def test_spawn_uses_the_pipeline_interpreter(tmp_path):
     import venv
 
     env_dir = tmp_path / "env-group"
-    venv.create(env_dir, system_site_packages=True, with_pip=False, symlinks=True)
-    python = str(env_dir / "bin" / "python")
+    venv.create(env_dir, system_site_packages=True, with_pip=False, symlinks=os.name != "nt")
+    python = str(env_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     path = _write(
         tmp_path,
         f"""
@@ -959,3 +959,14 @@ def test_repo_config_stages_the_controlnet_pipeline_beside_sd_turbo():
     # The packaged copy of the workflow matches the checkout.
     packaged = REPO / "src" / "comfystream" / "assets" / SD_TURBO_CN_WORKFLOW
     assert packaged.read_text() == (REPO / SD_TURBO_CN_WORKFLOW).read_text()
+
+
+def test_stream_envelope_declares_its_keepalive(monkeypatch):
+    from comfystream.runner_contract import realtime_envelope
+
+    monkeypatch.setenv("COMFYSTREAM_RUNTIME_IMAGE", "comfystream@sha256:" + "a" * 64)
+    spec = RealtimePipelineSpec(name="ff", app="x/ff", backend="ffmpeg_filter", port=9001, gpu="0")
+    raw = realtime_envelope(spec, compute="gpu", startup_s=5)
+    stream = json.loads(raw)["endpoints"]["stream"]
+    assert stream["keepalive"] == "/health" and stream["stop"] == "/stop"
+    assert len(raw.encode()) <= 1024

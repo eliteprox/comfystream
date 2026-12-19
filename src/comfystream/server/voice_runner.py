@@ -1,25 +1,45 @@
 #!/usr/bin/env python3
-"""ComfyStream voice-agent live-runner: OpenAI Realtime-compatible WebRTC.
+"""ComfyStream voice-agent live-runner: OpenAI Realtime over WebRTC or WebSocket.
 
 Registers as a persistent Livepeer app (default ``live/voice-agent``). A
-client that speaks the OpenAI Realtime WebRTC protocol works unchanged once it
-points at the reserved session URL instead of api.openai.com:
+client that speaks the OpenAI Realtime WebRTC or WebSocket protocol works
+unchanged once it points at the reserved session URL instead of api.openai.com:
 
   POST /session    mint an ephemeral client secret (body: session config)
                    -> {"id", "object": "realtime.session", ..., "client_secret":
                        {"value", "expires_at"}, "ice_servers": [...]}
-  POST /realtime   Content-Type: application/sdp, Authorization: Bearer <secret>
-                   offer SDP in, answer SDP out (201)
+  POST /realtime   WebRTC. Content-Type: application/sdp,
+                   Authorization: Bearer <secret> (or ?client_secret=<secret> behind a
+                   proxy that drops Authorization); offer SDP in, answer SDP out (201)
+  GET  /realtime   WebSocket upgrade. Authorization: Bearer <secret> (servers), or
+                   the subprotocol "openai-insecure-api-key.<secret>" (browsers)
+  DELETE /realtime/{session}   hang up either kind of call
   GET  /status     engines, capacity, active sessions
   GET  /healthz
 
-Media: one audio track each way (mic in, agent speech out at 48 kHz). Events:
-the client-created ``oai-events`` data channel carries OpenAI Realtime JSON
-events (see comfystream.voice.agent for the supported set).
+WebRTC: one audio track each way (mic in, agent speech out at 48 kHz), and the
+client-created ``oai-events`` data channel carries the JSON events. Media flows
+directly between the client and this host, so the host must be reachable over
+UDP (public address, or TURN in --ice-servers).
 
-The orchestrator proxies HTTP only. WebRTC media flows directly between the
-browser and this host, so the runner host must be reachable over UDP (public
-address, or TURN in --ice-servers).
+WebSocket: the JSON events and the audio share one connection. Audio is base64
+PCM16 at 24 kHz: ``input_audio_buffer.append`` in, ``response.audio.delta`` out.
+The whole call rides the orchestrator's HTTP proxy, so it needs no UDP. Meant
+for server callers; the caller plays the audio and truncates on barge-in.
+
+Keeping the paid session alive: livepeer/node (v1.0.9 and later) releases a
+persistent session 30 s after the last request through its session proxy ends.
+A WebSocket call is one open request, so it holds the session by itself. A
+WebRTC call sends nothing through the proxy after the SDP answer, so whoever
+reserved the session sends a request through it (GET /healthz) more often than
+every 30 s. When the keepalives stop, the orchestrator releases the session
+and the runner hangs up.
+
+When a call ends, the runner stops its paid session at the orchestrator
+(--no-stop-session-on-hangup keeps it), so payment ends with the call.
+
+Either way, the client secret is single-use, expires after --secret-ttl, and is
+bound to the minting request's Livepeer-Session-Id.
 
 Livepeer integration (grep ``# Livepeer:``):
   1. register_runner()
@@ -39,10 +59,11 @@ import time
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
+from urllib.parse import urlsplit
 
 import numpy as np
-from aiohttp import web
+from aiohttp import WSCloseCode, WSMsgType, web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 
@@ -74,6 +95,14 @@ MAX_SDP_BYTES = 64 * 1024
 HEADER_LIMIT_BYTES = 262144
 PENDING_SWEEP_S = 5.0
 WARMUP_TEXT = "Ready."
+TRANSPORTS = ["webrtc", "websocket"]
+# Pings keep idle proxies from cutting a quiet call and detect a dead caller.
+WS_HEARTBEAT_S = 20.0
+# One event per frame; 4 MiB of base64 holds about 65 s of 24 kHz PCM16 in one append.
+MAX_WS_MESSAGE_BYTES = 4 * 1024 * 1024
+# OpenAI's browser WebSocket clients pass the key as a subprotocol.
+WS_SECRET_PROTOCOL = "openai-insecure-api-key."
+SECRET_QUERY = "client_secret"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +113,9 @@ class RunnerSettings:
     ice_servers: tuple[dict[str, Any], ...] = ()
     cors_origin: str = "*"
     defaults: SessionConfig = field(default_factory=SessionConfig)
+    stop_session_on_hangup: bool = True
+    # Origins the runner will POST a session stop to (the orchestrator's).
+    control_origins: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -92,21 +124,31 @@ class PendingSession:
     config: SessionConfig
     secret: str
     expires_at: float
+    control_url: str = ""
+    token: str = ""
 
 
 @dataclass(slots=True)
 class VoiceCall:
     session_id: str
-    pc: RTCPeerConnection
     agent: RealtimeAgentSession
+    pc: RTCPeerConnection | None = None
+    ws: web.WebSocketResponse | None = None
     channel: Any = None
     outbox: list[str] = field(default_factory=list)
+    # WebSocket only: events wait here for the writer task, which sends them in order.
+    queue: asyncio.Queue[str] | None = None
     tasks: set[asyncio.Task] = field(default_factory=set)
     closed: bool = False
+    # Where and how to stop the paid session when the call ends.
+    control_url: str = ""
+    token: str = ""
 
     def send(self, event: dict[str, Any]) -> None:
         payload = json.dumps(event)
-        if self.channel is not None and self.channel.readyState == "open":
+        if self.queue is not None:
+            self.queue.put_nowait(payload)
+        elif self.channel is not None and self.channel.readyState == "open":
             self.channel.send(payload)
         else:
             self.outbox.append(payload)
@@ -131,8 +173,12 @@ class VoiceCall:
         for task in list(self.tasks):
             with suppress(asyncio.CancelledError, Exception):
                 await task
-        with suppress(Exception):
-            await self.pc.close()
+        if self.pc is not None:
+            with suppress(Exception):
+                await self.pc.close()
+        if self.ws is not None and not self.ws.closed:
+            with suppress(Exception):
+                await self.ws.close(code=WSCloseCode.OK, message=b"call ended")
 
 
 @dataclass(slots=True)
@@ -164,7 +210,8 @@ async def _cors_middleware(request: web.Request, handler):
     if request.method == "OPTIONS":
         return web.Response(status=204, headers=_cors(settings))
     response = await handler(request)
-    response.headers.update(_cors(settings))
+    if not response.prepared:  # a finished WebSocket has already sent its headers
+        response.headers.update(_cors(settings))
     return response
 
 
@@ -172,6 +219,49 @@ def _session_id(request: web.Request) -> str:
     # Through the orchestrator every request carries the reserved session id.
     # Direct (unregistered) use gets a fresh id per minted session.
     return request.headers.get("Livepeer-Session-Id", "").strip() or f"local-{uuid.uuid4().hex[:12]}"
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url if "://" in url else f"https://{url}")
+    return f"{parts.scheme}://{parts.netloc}".lower() if parts.scheme and parts.netloc else ""
+
+
+def _session_control(request: web.Request) -> tuple[str, str]:
+    """The orchestrator's stop address and token for this session, if trusted.
+
+    The runner later POSTs to this URL, so a header naming any other origin
+    than the orchestrator's is ignored.
+    """
+    control = request.headers.get("Livepeer-Session-Control", "").strip()
+    if not control:
+        return "", ""
+    app = request.app
+    origin = _origin(control)
+    allowed = set(app["settings"].control_origins)
+    # The orchestrator reports the URL runners should use for callbacks in its
+    # heartbeat reply; the SDK keeps it here, and the control address is built on it.
+    registered = getattr(app.get("registration"), "orchestrator_url", "")
+    if isinstance(registered, str) and registered:
+        allowed.add(_origin(registered))
+    if origin not in allowed:
+        if origin not in app["ignored_origins"]:
+            app["ignored_origins"].add(origin)
+            log.warning(
+                "ignoring session control at %s: not the orchestrator's origin or in --control-origin; "
+                "this session will not be stopped at hangup",
+                origin or "an invalid URL",
+            )
+        return "", ""
+    return control, request.headers.get("Livepeer-Session-Token", "").strip()
+
+
+async def _stop_paid_session(control_url: str, token: str) -> None:
+    from types import SimpleNamespace
+
+    from livepeer_gateway.live_runner import stop_runner_session
+
+    headers = {"Livepeer-Session-Control": control_url, "Livepeer-Session-Token": token}
+    await stop_runner_session(SimpleNamespace(headers=headers))
 
 
 def _occupied(app: web.Application) -> int:
@@ -212,7 +302,8 @@ async def _handle_session(request: web.Request) -> web.Response:
         return _error(400, exc.code, exc.message, exc.param)
     secret = f"ek_{secrets.token_urlsafe(24)}"
     expires_at = time.time() + settings.secret_ttl_s
-    app["pending"][secret] = PendingSession(session_id, config, secret, expires_at)
+    control_url, token = _session_control(request)
+    app["pending"][secret] = PendingSession(session_id, config, secret, expires_at, control_url, token)
     payload = config.to_json(session_id=session_id, stt_model=engines.stt.name)
     payload["client_secret"] = {"value": secret, "expires_at": int(expires_at)}
     payload["ice_servers"] = list(settings.ice_servers)
@@ -220,8 +311,13 @@ async def _handle_session(request: web.Request) -> web.Response:
 
 
 def _bearer(request: web.Request) -> str:
+    """The client secret: ``Authorization: Bearer``, else the ``client_secret`` query
+    parameter. A proxy that authenticates its own caller (livepeer-builder's session
+    proxy) drops ``Authorization`` but passes the query as written."""
     header = request.headers.get("Authorization", "")
-    return header[7:].strip() if header.lower().startswith("bearer ") else ""
+    if header.lower().startswith("bearer "):
+        return header[7:].strip()
+    return request.query.get(SECRET_QUERY, "").strip()
 
 
 def _ice_configuration(settings: RunnerSettings) -> RTCConfiguration:
@@ -310,7 +406,14 @@ async def _handle_realtime(request: web.Request) -> web.Response:
         tts=engines.tts,
         send=_send,
     )
-    call = VoiceCall(session_id=pending.session_id, pc=pc, agent=agent)
+    control_url, token = _session_control(request)
+    call = VoiceCall(
+        session_id=pending.session_id,
+        pc=pc,
+        agent=agent,
+        control_url=control_url or pending.control_url,
+        token=token or pending.token,
+    )
     app["calls"][pending.session_id] = call
 
     @pc.on("datachannel")
@@ -335,7 +438,8 @@ async def _handle_realtime(request: web.Request) -> web.Response:
         await pc.setLocalDescription(answer)
     except Exception as exc:
         log.exception("SDP negotiation failed session=%s", pending.session_id)
-        await _end_call(app, pending.session_id)
+        # The caller may mint a new secret and retry, so the paid session stays.
+        await _end_call(app, pending.session_id, stop_session=False)
         return _error(400, "invalid_sdp", f"could not negotiate offer: {str(exc)[:200]}")
     agent.start()
     log.info("call started session=%s voice=%s", pending.session_id, pending.config.voice)
@@ -347,11 +451,113 @@ async def _handle_realtime(request: web.Request) -> web.Response:
     )
 
 
-async def _end_call(app: web.Application, session_id: str) -> None:
+def _ws_secret(request: web.Request) -> str:
+    """Bearer header or ``client_secret`` query, else OpenAI's browser key subprotocol."""
+    bearer = _bearer(request)
+    if bearer:
+        return bearer
+    for protocol in request.headers.get("Sec-WebSocket-Protocol", "").split(","):
+        protocol = protocol.strip()
+        if protocol.startswith(WS_SECRET_PROTOCOL):
+            return protocol[len(WS_SECRET_PROTOCOL) :]
+    return ""
+
+
+async def _write_events(call: VoiceCall) -> None:
+    """Send queued events to the socket in order until it closes."""
+    assert call.ws is not None and call.queue is not None
+    try:
+        while True:
+            await call.ws.send_str(await call.queue.get())
+    except ConnectionError:
+        pass  # caller went away; the read loop ends the call
+    except Exception:
+        log.exception("websocket writer failed session=%s", call.session_id)
+
+
+async def _handle_realtime_ws(request: web.Request) -> web.StreamResponse:
+    app = request.app
+    engines: Engines = app["engines"]
+    ws = web.WebSocketResponse(
+        protocols=("realtime",), heartbeat=WS_HEARTBEAT_S, max_msg_size=MAX_WS_MESSAGE_BYTES
+    )
+    if not ws.can_prepare(request).ok:
+        return _error(426, "upgrade_required", "GET /realtime is a WebSocket upgrade; POST an SDP offer for WebRTC")
+    # Auth fails as plain HTTP, before the upgrade, so clients see the status code.
+    _sweep(app)
+    pending: PendingSession | None = app["pending"].pop(_ws_secret(request), None)
+    if pending is None:
+        return _error(401, "invalid_client_secret", "missing, expired or already used client secret")
+    header_session = request.headers.get("Livepeer-Session-Id", "").strip()
+    if header_session and header_session != pending.session_id:
+        return _error(403, "session_mismatch", "client secret belongs to a different session")
+    await ws.prepare(request)
+
+    call: VoiceCall | None = None
+
+    def _send(event: dict[str, Any]) -> None:
+        if call is not None:
+            call.send(event)
+
+    agent = RealtimeAgentSession(
+        session_id=pending.session_id,
+        config=pending.config,
+        stt=engines.stt,
+        llm=engines.llm,
+        tts=engines.tts,
+        send=_send,
+        transport="websocket",
+    )
+    control_url, token = _session_control(request)
+    call = VoiceCall(
+        session_id=pending.session_id,
+        agent=agent,
+        ws=ws,
+        queue=asyncio.Queue(),
+        control_url=control_url or pending.control_url,
+        token=token or pending.token,
+    )
+    app["calls"][pending.session_id] = call
+    call.spawn(_write_events(call))
+    agent.start()
+    log.info("call started session=%s transport=websocket voice=%s", pending.session_id, pending.config.voice)
+    try:
+        async for message in ws:
+            if message.type == WSMsgType.TEXT:
+                try:
+                    event = json.loads(message.data)
+                except json.JSONDecodeError:
+                    agent.emit_error(EventError("invalid_json", "events must be JSON text"))
+                    continue
+                # Handled inline, not spawned, so appends reach the VAD in order.
+                # Generation runs in the agent's own tasks, so this returns quickly.
+                await agent.handle_event(event)
+            elif message.type == WSMsgType.BINARY:
+                agent.emit_error(EventError("invalid_event", "send events as JSON text frames"))
+    finally:
+        # A hangup or release may already have ended this call (and a new one may
+        # hold the session id), so only end the call if it is still ours.
+        if app["calls"].get(pending.session_id) is call:
+            await _end_call(app, pending.session_id)
+        else:
+            await call.close()
+    return ws
+
+
+async def _end_call(app: web.Application, session_id: str, *, stop_session: bool = True) -> None:
     call: VoiceCall | None = app["calls"].pop(session_id, None)
-    if call is not None:
-        await call.close()
-        log.info("call ended session=%s stats=%s", session_id, call.agent.stats)
+    if call is None:
+        return
+    await call.close()
+    log.info("call ended session=%s stats=%s", session_id, call.agent.stats)
+    # One call per paid session: stop it at the orchestrator so payment ends now,
+    # not when the reservation holder notices or the idle timer fires.
+    if stop_session and app["settings"].stop_session_on_hangup and call.control_url:
+        try:
+            await app["stop_session"](call.control_url, call.token)
+            log.info("stopped paid session=%s", session_id)
+        except Exception as exc:
+            log.warning("could not stop paid session=%s: %s", session_id, exc)
 
 
 async def _handle_hangup(request: web.Request) -> web.Response:
@@ -372,7 +578,7 @@ async def _on_session_release(app: web.Application, event: Any) -> None:
             del app["pending"][secret]
     if session_id in app["calls"]:
         log.info("orchestrator released session %s; hanging up", session_id)
-        await _end_call(app, session_id)
+        await _end_call(app, session_id, stop_session=False)
 
 
 async def _handle_status(request: web.Request) -> web.Response:
@@ -383,6 +589,7 @@ async def _handle_status(request: web.Request) -> web.Response:
         {
             "app": settings.app_id,
             "protocol": "openai-realtime-webrtc",
+            "transports": TRANSPORTS,
             "capacity": settings.capacity,
             "available": max(0, settings.capacity - _occupied(app)),
             "engines": {"stt": engines.stt.name, "llm": engines.llm.name, "tts": engines.tts.name},
@@ -411,6 +618,7 @@ def build_app(
     *,
     on_startup: Callable[[web.Application], Any] | None = None,
     on_cleanup: Callable[[web.Application], Any] | None = None,
+    stop_session: Callable[[str, str], Awaitable[None]] | None = None,
 ) -> web.Application:
     app = web.Application(
         middlewares=[_cors_middleware],
@@ -421,6 +629,8 @@ def build_app(
     app["settings"] = settings
     app["pending"] = {}
     app["calls"] = {}
+    app["ignored_origins"] = set()
+    app["stop_session"] = stop_session or _stop_paid_session
 
     async def _start(app: web.Application) -> None:
         app["sweeper"] = asyncio.create_task(_sweeper(app))
@@ -441,6 +651,7 @@ def build_app(
     app.router.add_post("/session", _handle_session)
     app.router.add_get("/session", _handle_session)
     app.router.add_post("/realtime", _handle_realtime)
+    app.router.add_get("/realtime", _handle_realtime_ws)
     app.router.add_delete("/realtime/{session_id}", _handle_hangup)
     app.router.add_get("/status", _handle_status)
     app.router.add_get("/healthz", _handle_healthz)
@@ -475,6 +686,17 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--secret-ttl", type=float, default=float(env("VOICE_SECRET_TTL_S", "60")))
     parser.add_argument("--ice-servers", default=env("VOICE_ICE_SERVERS", "stun:stun.l.google.com:19302"))
     parser.add_argument("--cors-origin", default=env("VOICE_CORS_ORIGIN", "*"))
+    parser.add_argument(
+        "--stop-session-on-hangup",
+        action=argparse.BooleanOptionalAction,
+        default=env("VOICE_STOP_SESSION_ON_HANGUP", "1") != "0",
+        help="Stop the paid session at the orchestrator when its call ends.",
+    )
+    parser.add_argument(
+        "--control-origin",
+        default=env("VOICE_CONTROL_ORIGINS", ""),
+        help="Extra comma-separated origins allowed in Livepeer-Session-Control (the orchestrator's is always allowed).",
+    )
     parser.add_argument("--llm-url", default=env("VOICE_LLM_URL", "http://127.0.0.1:8000/v1"), help="OpenAI-compatible base URL.")
     parser.add_argument("--llm-model", default=env("VOICE_LLM_MODEL", ""))
     parser.add_argument("--stt-model", default=env("VOICE_STT_MODEL", "large-v3-turbo"))
@@ -502,7 +724,11 @@ def main() -> None:
     if not args.llm_model:
         raise SystemExit("--llm-model / VOICE_LLM_MODEL is required (model served at --llm-url)")
     stt = FasterWhisperSTT(args.stt_model, device=args.stt_device, compute_type=args.stt_compute_type)
-    tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
+    if qwen_path := os.environ.get("VOICE_QWEN_TTS_PATH"):
+        from comfystream.voice.qwen_speech import QwenSpeech
+        tts = QwenSpeech(qwen_path)
+    else:
+        tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
     llm = OpenAICompatibleChat(args.llm_url, args.llm_model, api_key=os.environ.get("VOICE_LLM_API_KEY", ""))
     engines = Engines(stt=stt, llm=llm, tts=tts)
     settings = RunnerSettings(
@@ -511,6 +737,12 @@ def main() -> None:
         secret_ttl_s=args.secret_ttl,
         ice_servers=parse_ice_servers(args.ice_servers),
         cors_origin=args.cors_origin,
+        stop_session_on_hangup=args.stop_session_on_hangup,
+        control_origins=tuple(
+            origin
+            for origin in (_origin(url.strip()) for url in [args.orchestrator, *args.control_origin.split(",")])
+            if origin
+        ),
         defaults=SessionConfig(model=args.llm_model, instructions=args.instructions, voice=args.voice),
     )
 
@@ -536,12 +768,16 @@ def main() -> None:
         metadata = json.dumps(
             {
                 "protocol": "openai-realtime-webrtc",
+                "transports": TRANSPORTS,
                 "inputs": ["audio", "text"],
                 "outputs": ["audio", "text"],
                 "llm": args.llm_model,
                 "stt": args.stt_model,
                 "tts": tts.name,
                 "surfaces": ["session", "realtime", "status"],
+                # A WebRTC call's media bypasses the session proxy: whoever holds the
+                # session requests this path through it to keep the session alive.
+                "keepalive": "/healthz",
             },
             separators=(",", ":"),
         )
