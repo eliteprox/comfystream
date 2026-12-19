@@ -157,6 +157,25 @@ def declarations(client, config):
     return result
 
 
+def capability_openapi(name, spec):
+    """A capability's public document: its OpenAI-convention path relative to the discovered runner URL."""
+    operation = spec.document["operation"]
+    path, (profile, _) = PATHS[operation], PROFILES[operation]
+    model = spec.document["model"]
+    return {
+        "openapi": "3.1.0",
+        "info": {
+            "title": f"ComfyStream {name}",
+            "version": model.get("revision") or "1",
+            "description": (
+                f"POST to the runner URL from discovery plus {path}, with model set to "
+                f"{model['source']}. Implements {profile}."
+            ),
+        },
+        "paths": {path: {"post": catalog_document(name, spec.document)["paths"][path]["post"]}},
+    }
+
+
 def mount(app: web.Application, client, config, *, orchestrator, secret, runner_url, register_fn=None):
     """Serve the catalog routes, registrations and lifecycle inside ``app``.
 

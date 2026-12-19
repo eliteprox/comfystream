@@ -27,8 +27,8 @@ def test_a_hosts_settings_make_a_deployment_the_runner_accepts(tmp_path, path):
     deployment = renderer.render(json.loads(path.read_text()), RECORD)
     assert set(declarations(Client(tmp_path), deployment)) == set(DEFAULT_CAPABILITIES)
     for name, model in deployment["models"].items():
-        release, file = model["openapi_url"].rsplit("/", 1)
-        assert release.endswith("/openapi-" + RECORD["source_revision"])
+        folder, file = model["openapi_url"].rsplit("/", 1)
+        assert folder == renderer.DOCUMENTS + "/" + RECORD["source_revision"]
         assert file.removesuffix(".openapi.json") in documents()
 
 

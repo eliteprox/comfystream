@@ -275,7 +275,7 @@ def test_capability_documents_use_openai_paths_and_the_exact_model(tmp_path):
         "const": "black-forest-labs/FLUX.2-klein-4B",
     }
     assert {"model", "prompt"} <= set(schema["required"])
-    assert "width" not in schema["properties"] and "size" in schema["properties"]
+    assert "size" in schema["properties"] and "n" in schema["properties"]
     value = config()
     value["openapi_base_url"] = "https://docs.example/"
     with pytest.raises(ValueError, match="openapi_base_url"):
