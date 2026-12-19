@@ -12,7 +12,13 @@ import sys
 
 
 def main() -> None:
-    if not os.environ.get("COMFYSTREAM_CATALOG_CONFIG") and "--catalog-config" not in sys.argv:
+    # argparse accepts both "--catalog-config PATH" and "--catalog-config=PATH",
+    # so the guard must match either form, not just the bare flag.
+    has_catalog_arg = any(
+        arg == "--catalog-config" or arg.startswith("--catalog-config=")
+        for arg in sys.argv[1:]
+    )
+    if not os.environ.get("COMFYSTREAM_CATALOG_CONFIG") and not has_catalog_arg:
         raise SystemExit(
             "The combined runner requires a catalog deployment: set "
             "COMFYSTREAM_CATALOG_CONFIG or pass --catalog-config."

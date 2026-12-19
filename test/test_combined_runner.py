@@ -1,6 +1,7 @@
 """Combined runner: multi-GPU catalog routing and capacity-group admission."""
 
 import asyncio
+import sys
 from concurrent.futures import Future
 from pathlib import Path
 
@@ -249,3 +250,28 @@ def test_named_gpu_describes_a_uuid_and_rejects_others(monkeypatch):
     assert gpu_module.named_gpu("") is None
     assert gpu_module.named_gpu("   ") is None
     assert seen == ["GPU-abc123"]
+
+
+def test_combined_entrypoint_accepts_equals_form_catalog_config(monkeypatch):
+    # argparse accepts "--catalog-config=PATH"; the entrypoint guard must too.
+    from comfystream.server import combined_runner
+
+    monkeypatch.delenv("COMFYSTREAM_CATALOG_CONFIG", raising=False)
+    monkeypatch.setattr(
+        sys, "argv", ["comfystream-combined-runner", "--catalog-config=/config/deployment.json"]
+    )
+    started = []
+    monkeypatch.setattr(
+        "comfystream.server.live_runner.main", lambda: started.append(True)
+    )
+    combined_runner.main()
+    assert started == [True]
+
+
+def test_combined_entrypoint_rejects_missing_catalog_config(monkeypatch):
+    from comfystream.server import combined_runner
+
+    monkeypatch.delenv("COMFYSTREAM_CATALOG_CONFIG", raising=False)
+    monkeypatch.setattr(sys, "argv", ["comfystream-combined-runner", "--host=127.0.0.1"])
+    with pytest.raises(SystemExit):
+        combined_runner.main()
