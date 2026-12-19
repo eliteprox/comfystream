@@ -17,6 +17,12 @@ from comfystream.utils import convert_prompt, get_default_workflow
 logger = logging.getLogger(__name__)
 
 
+def _init_workflow_worker(channels) -> None:
+    # Importing this module in the worker loads comfystream.exceptions, which
+    # makes the input-timeout error picklable before any workflow can raise it.
+    bind_worker_channels(channels)
+
+
 class ComfyStreamClient:
     def __init__(self, max_workers: int = 1, **kwargs):
         config = Configuration(**kwargs)
@@ -26,7 +32,7 @@ class ComfyStreamClient:
         self._closed = False
         self.channels = self._session_channels.io
         self._process_executor = ProcessPoolExecutor(
-            max_workers=1, initializer=bind_worker_channels, initargs=(self.channels,)
+            max_workers=1, initializer=_init_workflow_worker, initargs=(self.channels,)
         )
         self.comfy_client = EmbeddedComfyClient(config, executor=self._process_executor)
         self.current_prompts = []
