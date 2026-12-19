@@ -52,7 +52,8 @@ get("memory").onchange = render;
 render();
 for (const name of Object.keys(routes)) get("app").add(new Option(name,name));
 function inspect() {
-  const name = get("app").value;
+  const name = Object.keys(routes)[get("app").selectedIndex];
+  if (!name) return;
   get("paths").textContent = routes[name].join("\n");
   get("schema").href = "schemas/" + name + ".openapi.json";
 }
