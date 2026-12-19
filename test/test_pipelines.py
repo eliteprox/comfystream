@@ -565,7 +565,17 @@ def test_streamdiffusion_builder_compiles_only_and_writes_marker(tmp_path):
         compute_capability=(8, 6),
         load_pack=lambda workspace: pack,
         create_wrapper=lambda config, **kw: calls.append(kw),
+        prepare_export=lambda: calls.append("prepared"),
+        read_inputs=lambda path: engine_io[path.name],
     )
+    engine_dir = tmp_path / "engines" / "sm86"
+    unet = engine_dir / "stabilityai" / "sd-turbo--mode-img2img"
+    unet.mkdir(parents=True)
+    (unet / "unet.engine").write_bytes(b"engine")
+    engine_io = {
+        "unet.engine": {"sample", "timestep", "encoder_hidden_states", "input_control_middle"},
+        "cnet.engine": {"sample", "controlnet_cond", "conditioning_scale"},
+    }
     # StreamDiffusion only warns when a ControlNet engine fails to compile.
     with pytest.raises(RuntimeError, match="ControlNet engines were not built: cn"):
         engines.build_streamdiffusion(workflow, "52", str(tmp_path / "engines"), marker, **build)
@@ -577,12 +587,53 @@ def test_streamdiffusion_builder_compiles_only_and_writes_marker(tmp_path):
     record = engines.build_streamdiffusion(
         workflow, "52", str(tmp_path / "engines"), marker, **build
     )
-    assert calls == [{"compile_engines_only": True}]
+    assert calls == ["prepared", {"compile_engines_only": True}]
     assert built["inputs"]["engine_dir"] == str(tmp_path / "engines" / "sm86")
     assert built["inputs"]["style_image"] is None  # linked input
     assert record["controlnets"] == ["cn"] and marker.exists()
     with pytest.raises(ValueError, match="ControlNetTRTConfig"):
         engines.config_inputs({"59": {"class_type": "Other", "inputs": {}}}, "59")
+
+
+def test_streamdiffusion_builder_rejects_engines_that_ignore_controlnets(tmp_path):
+    from comfystream.pipelines import engines
+
+    engine_dir = tmp_path / "sm89"
+    unet = engine_dir / "stabilityai" / "sd-turbo--mode-img2img" / "unet.engine"
+    cnet = engine_dir / "controlnet_org_cn--min_batch-1--max_batch-4--dyn-384-1024" / "cnet.engine"
+    for path in (unet, cnet):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"engine")
+    # What sd-turbo builds, and what StreamDiffusion's SD2.1 ControlNet export
+    # produced: the UNet takes no residuals, the scale input is unnamed.
+    io = {
+        unet: {"sample", "timestep", "encoder_hidden_states"},
+        cnet: {"sample", "timestep", "encoder_hidden_states", "controlnet_cond", "onnx::Cast_4"},
+    }
+    problems = engines.controlnet_engine_problems(engine_dir, ["org/cn"], io.__getitem__)
+    assert problems == [
+        f"{unet} has no ControlNet inputs",
+        f"{cnet} has no conditioning_scale input",
+    ]
+    io[unet] = io[unet] | {"input_control_00", "input_control_middle"}
+    io[cnet] = io[cnet] - {"onnx::Cast_4"} | {"conditioning_scale"}
+    assert engines.controlnet_engine_problems(engine_dir, ["org/cn"], io.__getitem__) == []
+    assert engines.controlnet_engine_problems(tmp_path / "empty", [], io.__getitem__) == [
+        f"no unet.engine under {tmp_path / 'empty'}"
+    ]
+
+
+def test_controlnet_pipeline_has_its_own_engine_root():
+    """StreamDiffusion's UNet engine path does not record ControlNet support."""
+    plain = load_manifest(REPO / "pipelines" / "streamdiffusion" / "sd-turbo").realtime_entry()
+    manifest = load_manifest(REPO / "pipelines" / "streamdiffusion" / "sd-turbo-controlnet")
+    controlnet = manifest.realtime_entry()
+    root = controlnet["options"]["engine_root"]
+    assert root != plain["options"]["engine_root"]
+    (build,) = [step for step in manifest.engines if step.name == "streamdiffusion"]
+    relative = root.removeprefix("/workspace/ComfyUI/")
+    assert build.run[list(build.run).index("--engine-root") + 1] == "{workspace}/" + relative
+    assert build.output.startswith(relative + "/{sm}/")
 
 
 def test_hf_models_go_to_the_pipelines_runtime_cache(tmp_path):
