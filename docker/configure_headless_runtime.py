@@ -39,6 +39,23 @@ def make_filesystem_registration_repeatable(packages):
         module.write_text(text.replace(old, new))
 
 
+STREAM_PACK_SERVICE_INIT = """\
+from stream_pack.nodes import NODE_CLASS_MAPPINGS
+from stream_pack.legacy.load_tensor import LoadTensor
+from stream_pack.legacy.save_tensor import SaveTensor
+from stream_pack.legacy.load_audio_tensor import LoadAudioTensor
+from stream_pack.legacy.save_audio_tensor import SaveAudioTensor
+from stream_pack.legacy.save_text_tensor import SaveTextTensor
+from stream_pack.legacy.invert_image import InvertImage
+from stream_pack.legacy.pitch_shift import PitchShifter
+from stream_pack.legacy.flux_klein_stream import FluxKleinStream
+NODE_CLASS_MAPPINGS = dict(NODE_CLASS_MAPPINGS)
+from stream_pack.video_tools.nodes import NODE_CLASS_MAPPINGS as VIDEO_TOOLS
+NODE_CLASS_MAPPINGS.update(VIDEO_TOOLS)
+NODE_CLASS_MAPPINGS.update({c.__name__: c for c in (LoadTensor, SaveTensor, LoadAudioTensor, SaveAudioTensor, SaveTextTensor, InvertImage, PitchShifter, FluxKleinStream)})
+"""
+
+
 def main():
     role = sys.argv[1]
     if role not in {"catalog", "live", "ffmpeg", "combined"}:
@@ -60,6 +77,14 @@ def main():
     else:
         archive(canonical, Path("/opt/legacy-ComfyStreamNodes"))
         canonical.symlink_to("/opt/migration-source")
+    if role == "combined":
+        # The live base ships ComfyUI-Stream-Pack (node_wrappers only), not the
+        # stream_pack pip package's node surface. Catalog workflows need the
+        # StreamPack* nodes registered with ComfyUI's loader, so expose them
+        # through a custom-node wrapper, exactly as the catalog base image does.
+        service = custom / "stream_pack_service"
+        service.mkdir(parents=True, exist_ok=True)
+        (service / "__init__.py").write_text(STREAM_PACK_SERVICE_INIT)
     make_filesystem_registration_repeatable(packages)
     # File tools need this in grandchildren too. Other roles keep their own
     # request-specific input directories instead of forcing the FFmpeg paths.
