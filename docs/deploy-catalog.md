@@ -4,7 +4,7 @@ One container, `comfystream-catalog`, serves five apps: `text-to-image`, `image-
 `transcription`, `music` and `image-to-3d` ([what it does](capability-platform.md)). It runs on
 the orchestrator's host. All five are offline while the container is replaced.
 
-One commit gives the image, the settings and the published documents. `REV` is that full commit.
+One commit gives the image and published documents. Keep host settings local. `REV` is that full commit.
 
 ## 1. Publish the documents
 
@@ -27,8 +27,7 @@ python3 scripts/build_capability_runtime.py --role catalog --base-image <base_im
 
 ## 3. Render the deployment file
 
-App names, runner names and prices are in `deploy/catalog/<host>.json`. Change them there, in a
-commit. The script adds the image and the document links from the build record. It never writes
+Copy `deploy/examples/catalog.json` to a local `deploy/catalog/<host>.json`. Replace all sample app names, runner IDs, capacity groups and prices before deployment. The script adds the image and the document links from the build record. It never writes
 over a file, because the running container has the old one mounted.
 
 ```sh

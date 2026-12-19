@@ -4,7 +4,7 @@
 #   docker compose --env-file deploy/voice/<host>.env --env-file <secrets file> \
 #     -f docker-compose.voice-runner.yml up -d
 #
-# Nothing here belongs to one host. A host's settings are in its committed file under
+# Nothing here belongs to one host. A host's settings are in its local file under
 # deploy/voice/, its secrets in a file that stays on the host, and a missing value stops
 # the deployment. The image is built by scripts/build_capability_runtime.py, never here.
 #

@@ -25,3 +25,6 @@ nodes/web/static/*
 
 # opencv files
 opencv
+
+/deploy/voice/*.env
+/deploy/catalog/*.json

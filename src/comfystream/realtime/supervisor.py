@@ -82,6 +82,20 @@ def _spawn_overrides(env: dict[str, str], python: str = "") -> Iterator[None]:
     executable is process-global in multiprocessing, so it is set only for the
     duration of the block and restored afterwards.
     """
+    if python and os.name == "nt":
+        # A venv launcher starts a second process and loses multiprocessing
+        # handles. Follow CPython's popen_spawn_win32 strategy for a sibling venv.
+        config = os.path.join(os.path.dirname(python), "..", "pyvenv.cfg")
+        if os.path.isfile(config) and os.path.isfile(python):
+            with open(config, encoding="utf-8") as stream:
+                for line in stream:
+                    key, _, value = line.partition("=")
+                    if key.strip() == "home":
+                        base = os.path.join(value.strip(), os.path.basename(python))
+                        if os.path.isfile(base):
+                            env = {**env, "__PYVENV_LAUNCHER__": python}
+                            python = base
+                        break
     previous_env = {key: os.environ.get(key) for key in env}
     previous_python = mp_spawn.get_executable()
     os.environ.update(env)
