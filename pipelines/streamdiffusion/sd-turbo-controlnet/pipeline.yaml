@@ -102,6 +102,9 @@ x-comfystream:
       prompt_nodes: ["59"]
       # The config node renders at the pipeline width/height (engines are dynamic).
       size_nodes: ["52"]
+      # The sampler gets the session id: a new session starts on its own prompt
+      # (no ease from the last one) and its own frames (denoising batch refilled).
+      stream_id_nodes: ["59"]
       params: [prompt, negative_prompt, t_index_list, guidance_scale, delta,
                depth_scale, soft_edge_scale, color_scale, prompt_transition_s]
       # Flat param -> index in the workflow's controlnets_json list.

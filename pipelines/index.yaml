@@ -64,12 +64,12 @@ pipelines:
   kind: realtime
   description: SD-Turbo light restyle (prompt only)
   path: pipelines/streamdiffusion/sd-turbo
-  revision: sha256:78790aff54cc55d54954317c600ca1f8f6eebd5604325da3163635374c9d1258
+  revision: sha256:67e0433a141f8e1c442bc825d2a8294bedc62652dd8a05b56832ecabe02deabc
   backend: comfy_workflow
   model: stabilityai/sd-turbo
   env_group: streamdiffusion
   node_packs:
-    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: a704606e384b47aa7d6919c28d70b70e2ab1e8ef
   models:
   - stabilityai/sd-turbo
   - madebyollin/taesd
@@ -87,12 +87,12 @@ pipelines:
   kind: realtime
   description: SD-Turbo restyle with live depth / soft-edge / color ControlNets
   path: pipelines/streamdiffusion/sd-turbo-controlnet
-  revision: sha256:905245578b9622f10bb9547a9c07a0567a36c160d22be84e891a9f35f78201db
+  revision: sha256:d3ffba97e884df20fd2d8529cd448730ba51ee3ce34dfa3deb44a0d59345de2d
   backend: comfy_workflow
   model: stabilityai/sd-turbo
   env_group: streamdiffusion
   node_packs:
-    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: a704606e384b47aa7d6919c28d70b70e2ab1e8ef
     https://github.com/yuvraj108c/ComfyUI-Depth-Anything-Tensorrt: 108333c87cb81430a9e93652be2020bf0fa361de
   models:
   - stabilityai/sd-turbo
@@ -126,12 +126,12 @@ pipelines:
   kind: realtime
   description: SDXL-Turbo restyle at 512x512 (dynamic engines serve 384-1024)
   path: pipelines/streamdiffusion/sdxl-turbo
-  revision: sha256:68e62fa9bf08b73050eeb1b9b7469f87d51634c0d7cbb21f3005f8f2c794260f
+  revision: sha256:49f8a68ee30be68221510c53d0dd6a25299d5e52deadbf2eb340748dc011c21d
   backend: comfy_workflow
   model: stabilityai/sdxl-turbo
   env_group: streamdiffusion
   node_packs:
-    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: 13e44c2bc2b79546f03c666b40541d1005d3c268
+    https://github.com/muxionlabs/ComfyUI-StreamDiffusion: a704606e384b47aa7d6919c28d70b70e2ab1e8ef
   models:
   - stabilityai/sdxl-turbo
   - madebyollin/taesdxl

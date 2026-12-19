@@ -77,7 +77,7 @@ def test_repo_manifest_loads_and_pins_everything():
     assert manifest.workflow.name == "sd-turbo-controlnet-streamdiffusion-trt-api.json"
     assert manifest.custom_nodes()[
         "https://github.com/muxionlabs/ComfyUI-StreamDiffusion"
-    ].startswith("13e44c2")
+    ].startswith("a704606")
     hf = {model.hf_repo for model in manifest.models if model.is_hf}
     assert {
         "stabilityai/sd-turbo",
@@ -703,7 +703,7 @@ def test_manifest_entries_resolve_like_the_inline_ones_they_replaced():
         new_options = {
             key: value
             for key, value in new.options.items()
-            if key not in ("pipeline_id", "pipeline_revision", "size_nodes")
+            if key not in ("pipeline_id", "pipeline_revision", "size_nodes", "stream_id_nodes")
         }
         assert Path(new_options.pop("workflow")).name == Path(old_options.pop("workflow")).name
         assert new_options == old_options, old.name
@@ -845,3 +845,31 @@ def test_controlnet_workflow_declares_conditioning_channels():
     controlnets = json.loads(workflow["52"]["inputs"]["controlnets_json"])
     assert controlnets
     assert all(isinstance(cn.get("conditioning_channels"), int) for cn in controlnets)
+
+
+def test_stream_id_nodes_receive_the_session_id():
+    """A new session must not start on the last one's prompt ease or frames."""
+    import asyncio
+
+    from comfystream.realtime.comfy_backend import ComfyWorkflowBackend
+    from comfystream.realtime.spec import RealtimePipelineSpec
+
+    entry = load_manifest(
+        REPO / "pipelines" / "streamdiffusion" / "sd-turbo-controlnet"
+    ).realtime_entry()
+    options = dict(entry["options"])
+    options.pop("engine_root")  # no GPU here to pick the sm<cc> engine directory
+    spec = RealtimePipelineSpec(
+        name="cn", app="x/cn", backend="comfy_workflow", port=9500, options=options
+    )
+    backend = ComfyWorkflowBackend(spec)
+    backend._load_workflow()
+    assert backend._render_workflow()["59"]["inputs"]["stream_id"] == ""
+    asyncio.run(backend.apply({"prompt": "neon"}, "session-a"))
+    assert backend._render_workflow()["59"]["inputs"]["stream_id"] == "session-a"
+    asyncio.run(backend.apply({}, "session-b"))
+    assert backend._render_workflow()["59"]["inputs"]["stream_id"] == "session-b"
+
+    spec.options["stream_id_nodes"] = ["404"]
+    with pytest.raises(ValueError, match="stream_id node 404"):
+        ComfyWorkflowBackend(spec)._load_workflow()

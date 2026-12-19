@@ -78,6 +78,10 @@ class ComfyWorkflowBackend:
             raise ValueError(f"{spec.name}: controlnet_params {unknown} are not in options.params")
         self.max_t_index: int | None = None
         self.size_nodes = [str(node) for node in options.get("size_nodes", [])]
+        # Nodes told which stream their frames belong to (a "stream_id" input):
+        # the session id, so a new session starts on its own prompt and frames.
+        self.stream_id_nodes = [str(node) for node in options.get("stream_id_nodes", [])]
+        self.stream_id = ""
         # Param -> (node id, input name) for params whose node input is named
         # differently or lives on another node (e.g. prompt -> CLIPTextEncode.text).
         self.param_inputs: dict[str, tuple[str, str]] = {}
@@ -151,6 +155,8 @@ class ComfyWorkflowBackend:
         for node_id in self._prompt_targets():
             inputs = workflow[node_id]["inputs"]
             inputs.update(self._node_inputs(inputs))
+        for node_id in self.stream_id_nodes:
+            workflow[node_id]["inputs"]["stream_id"] = self.stream_id
         for key, (node_id, input_name) in self.param_inputs.items():
             if key in self.params:
                 value = self.params[key]
@@ -199,6 +205,9 @@ class ComfyWorkflowBackend:
             for node in workflow.values():
                 if "engine_dir" in node.get("inputs", {}):
                     node["inputs"]["engine_dir"] = engine_dir
+        for node_id in self.stream_id_nodes:
+            if node_id not in workflow:
+                raise ValueError(f"{self.workflow_path.name}: stream_id node {node_id} not found")
         # Nodes that own the generation size (e.g. StreamDiffusion's config node)
         # follow the pipeline's width/height, so one workflow serves several
         # resolutions; StreamDiffusion's dynamic engines cover 384-1024 px.
@@ -321,6 +330,7 @@ class ComfyWorkflowBackend:
 
     async def apply(self, params: dict[str, Any], session_id: str = "") -> None:
         self._check(params)
+        self.stream_id = session_id
         for key, value in params.items():
             if key not in self.param_names:
                 continue
