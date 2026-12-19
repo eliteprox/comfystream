@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 import time
 from fractions import Fraction
 from types import SimpleNamespace
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 from aiohttp import WSServerHandshakeError, web
 from aiohttp.test_utils import TestClient, TestServer
-from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
+from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from test_voice_agent import FakeSTT, FakeTTS, ScriptedLLM, wire_turn
 
 from comfystream.server.voice_runner import (
@@ -80,6 +81,14 @@ async def _wait_for(events, kind, count=1, timeout=15.0):
     raise AssertionError(f"timed out waiting for {kind}; saw {[e['type'] for e in events]}")
 
 
+def _run(coro):
+    # aiortc UDP shutdown can stall on the Windows proactor event loop.
+    if sys.platform == "win32":
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            return runner.run(coro)
+    return asyncio.run(coro)
+
+
 def test_parse_ice_servers():
     assert parse_ice_servers("") == ()
     assert parse_ice_servers("stun:a:3478, turn:b:3478") == ({"urls": "stun:a:3478"}, {"urls": "turn:b:3478"})
@@ -124,7 +133,7 @@ def test_session_mint_auth_and_capacity():
             status = await (await client.get("/status")).json()
             assert status["protocol"] == "openai-realtime-webrtc" and status["available"] == 1
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_client_secrets_follow_openais_shape():
@@ -171,7 +180,7 @@ def test_client_secrets_follow_openais_shape():
                 assert created["type"] == "session.created"
                 assert created["session"]["output_modalities"] == ["audio"]
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_secret_in_query_when_a_proxy_drops_authorization():
@@ -187,7 +196,7 @@ def test_secret_in_query_when_a_proxy_drops_authorization():
             reuse = await client.post(f"/realtime?client_secret={secret}", data="v=0", headers=sdp)
             assert reuse.status == 401
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_webrtc_voice_turn_with_tool_call():
@@ -198,7 +207,7 @@ def test_webrtc_voice_turn_with_tool_call():
             session = await (await client.post("/session", json={"voice": "alloy"})).json()
             secret = session["client_secret"]["value"]
 
-            pc = RTCPeerConnection()
+            pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
             events: list[dict] = []
             received_audio = []
             pc.addTrack(ScriptedMic())
@@ -268,7 +277,7 @@ def test_webrtc_voice_turn_with_tool_call():
             status = await (await client.get("/status")).json()
             assert status["sessions"] == [] and status["available"] == 1
 
-    asyncio.run(run())
+    _run(run())
 
 
 async def _wait_until(predicate, timeout=5.0):
@@ -323,7 +332,7 @@ def test_websocket_upgrade_auth():
 
             await _wait_until(_free)
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_websocket_voice_turn_with_tool_call():
@@ -383,7 +392,7 @@ def test_websocket_voice_turn_with_tool_call():
             status = await (await client.get("/status")).json()
             assert status["sessions"] == [] and status["available"] == 1
 
-    asyncio.run(run())
+    _run(run())
 
 
 ORCH = "https://orch.test:8936"
@@ -410,7 +419,7 @@ def _proxied(session_id, control_origin=ORCH):
 async def _webrtc_call(client, headers):
     """Mint a session and connect a WebRTC peer; returns (pc, data-channel events, session)."""
     session = await (await client.post("/session", json={"voice": "alloy"}, headers=headers)).json()
-    pc = RTCPeerConnection()
+    pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
     events: list[dict] = []
     pc.addTrack(ScriptedMic())
     channel = pc.createDataChannel("oai-events")
@@ -423,6 +432,12 @@ async def _webrtc_call(client, headers):
     )
     assert answer.status == 201, await answer.text()
     await pc.setRemoteDescription(RTCSessionDescription(sdp=await answer.text(), type="answer"))
+    # The SDP exchange starts ICE asynchronously. These tests exercise an
+    # established call, so wait for it before racing hangup against setup.
+    async def connected():
+        return pc.connectionState == "connected"
+
+    await _wait_until(connected)
     return pc, events, session
 
 
@@ -477,7 +492,7 @@ def test_webrtc_call_lives_until_hangup_or_release():
             await _wait_until(_stopped)
             assert stops[-1] == (headers["Livepeer-Session-Control"], "tok")
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_untrusted_control_origin_is_never_called():
@@ -490,7 +505,7 @@ def test_untrusted_control_origin_is_never_called():
             assert stops == []
             await pc.close()
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_paid_session_stop_reaches_the_runner_stop_route():
@@ -513,7 +528,7 @@ def test_paid_session_stop_reaches_the_runner_stop_route():
             with pytest.raises(Exception):  # an unknown session is an error the caller logs
                 await _stop_paid_session(str(server.make_url("/runner/app-1/nope")), "tok")
 
-    asyncio.run(run())
+    _run(run())
 
 
 def test_control_origin_follows_the_registration():
@@ -529,4 +544,4 @@ def test_control_origin_follows_the_registration():
             assert stops == [(headers["Livepeer-Session-Control"], "tok")]
             await pc.close()
 
-    asyncio.run(run())
+    _run(run())
