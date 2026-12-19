@@ -185,6 +185,44 @@ async def test_partial_registration_failure_unregisters_and_closes_client(tmp_pa
     assert closed == [True] and client.closed
 
 
+@pytest.mark.asyncio
+async def test_model_failure_is_not_reported_as_a_bad_request(tmp_path, caplog):
+    client = Client(tmp_path)
+
+    async def execute(name, inputs, *, timeout):
+        raise ValueError("cannot draw " + inputs["prompt"])
+
+    client.execute = execute
+
+    async def register(*args, **kwargs):
+        class Registration:
+            async def close(self):
+                pass
+
+        return Registration()
+
+    app = create_app(
+        client,
+        config(),
+        orchestrator="https://orch",
+        secret="secret",
+        runner_url="http://127.0.0.1:8993",
+        register_fn=register,
+    )
+    async with TestServer(app) as server, aiohttp.ClientSession() as http:
+        async with http.post(
+            server.make_url("/catalog/flux-image/v1/images/generations"),
+            json={
+                "model": client.catalog["flux-image"].document["model"]["source"],
+                "prompt": "a private squirrel",
+            },
+        ) as response:
+            assert response.status == 502
+            assert (await response.json())["error"]["type"] == "api_error"
+    assert "flux-image failed: ValueError at " + __file__ in caplog.text
+    assert "squirrel" not in caplog.text
+
+
 def test_deployment_rejects_omitted_models_and_mutable_images(tmp_path):
     client = Client(tmp_path)
     value = config()
