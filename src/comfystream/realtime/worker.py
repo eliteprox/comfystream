@@ -72,6 +72,7 @@ from comfystream.realtime.session import (
 from comfystream.realtime.spec import (
     BACKEND_IO,
     DEFAULT_FALLBACK,
+    LAST_FRAME_FALLBACK,
     RealtimePipelineSpec,
     runtime_version,
 )
@@ -168,7 +169,9 @@ class SessionEmit:
         """One slate frame plus silence, so both tracks stay open while clips buffer."""
         time_base = Fraction(1, self.fps)
         pts = int(round(self.cursor_s * self.fps))
-        frame = self.worker.fallbacks.frame(self.session.fallback, pts, time_base)
+        frame = self.worker.fallbacks.frame(
+            self.session.fallback, pts, time_base, self.session.last_frame
+        )
         await self.worker._emit(self.session, frame)
         samples = max(1, self.sample_rate // self.fps)
         silence = av.AudioFrame.from_ndarray(
@@ -687,7 +690,7 @@ class PipelineWorker:
             "pipeline": self.pipeline_info(),
             "params": schema_json(self.spec.backend, self.spec.options.get("params")),
             "presets": sorted(self.spec.presets),
-            "fallbacks": sorted({DEFAULT_FALLBACK, *self.spec.fallbacks}),
+            "fallbacks": sorted({DEFAULT_FALLBACK, LAST_FRAME_FALLBACK, *self.spec.fallbacks}),
             "gpu": gpu_usage(),
         }
 
@@ -1045,7 +1048,10 @@ class PipelineWorker:
     async def _emit_fallback(self, session: StreamSession, source: av.VideoFrame) -> None:
         session.frames_fallback += 1
         await self._emit(
-            session, self.fallbacks.frame(session.fallback, source.pts, source.time_base)
+            session,
+            self.fallbacks.frame(
+                session.fallback, source.pts, source.time_base, session.last_frame
+            ),
         )
 
     def _fallback_edge(self, session: StreamSession, reason: str) -> None:
@@ -1147,6 +1153,9 @@ class PipelineWorker:
                 continue
             for out in outs:
                 await self._emit(session, out)
+            video = [out for out in outs if isinstance(out, av.VideoFrame)]
+            if video:
+                session.last_frame = video[-1]
 
     def _on_processor_done(self, session: StreamSession, task: asyncio.Task) -> None:
         if task.cancelled() or task.exception() is None:
@@ -1181,7 +1190,10 @@ class PipelineWorker:
             await read_json_object(request), self.spec, start=False
         )
         params = self._effective_params(session_request, session.params)
-        await self.backend.apply(params, session.session_id)
+        try:
+            await self.backend.apply(params, session.session_id)
+        except ParamError as exc:
+            raise ApiError(400, exc.code, exc.message, exc.field) from exc
         session.params = params
         if session_request.preset is not None:
             session.preset = session_request.preset

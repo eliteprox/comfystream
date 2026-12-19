@@ -1,0 +1,97 @@
+# SD-Turbo img2img through StreamDiffusion TensorRT, held to the performer by
+# depth + soft-edge + color SD2.1 ControlNets whose strengths change live.
+# Defaults are Daydream's known-good karaoke settings. See
+# src/comfystream/pipelines/manifest.py for the format.
+id: streamdiffusion.sd-turbo-controlnet
+version: 1
+kind: realtime
+description: SD-Turbo restyle with live depth / soft-edge / color ControlNets
+workflow: ../../../workflows/comfystream/sd-turbo-controlnet-streamdiffusion-trt-api.json
+snapshot: snapshot.yaml
+models:
+  - model: sd-turbo
+    type: diffusers
+    hf:
+      repo: stabilityai/sd-turbo
+      revision: b261bac6fd2cf515557d5d0707481eafa0485ec2
+      allow: ["model_index.json", "scheduler/*", "text_encoder/*", "tokenizer/*",
+              "unet/*", "vae/*"]
+  - model: taesd
+    type: diffusers
+    hf:
+      repo: madebyollin/taesd
+      revision: 614f76814bbe30edbe2e627ace1c2234c81a2c0e
+  - model: controlnet-sd21-depth
+    type: controlnet
+    hf:
+      repo: thibaud/controlnet-sd21-depth-diffusers
+      revision: 938454a38a0e4e321c09326facaa8074ec94d9e0
+  - model: controlnet-sd21-hed
+    type: controlnet
+    hf:
+      repo: thibaud/controlnet-sd21-hed-diffusers
+      revision: 1f96e19d0a4dbb1aca5c07b76384e53add98df8a
+  - model: controlnet-sd21-color
+    type: controlnet
+    hf:
+      repo: thibaud/controlnet-sd21-color-diffusers
+      revision: 5e96c28769cbf87e9bc39a7176d672f72fe54401
+  - model: depth-anything-v2-vitb-onnx
+    type: onnx
+    url: https://huggingface.co/yuvraj108c/Depth-Anything-2-Onnx/resolve/4bae4e2a0b039cec4439376322c05e1531802c2f/depth_anything_v2_vitb.onnx
+    # Named vitl14 for the engine path the workflow and entrypoint already use.
+    paths:
+      - path: models/tensorrt/depth-anything/depth_anything_vitl14.onnx
+    hashes:
+      - hash: 83c9029c09d03d05ee3259405a8e09d7ade7bd663f29f2b7b8c0b06f5f09e554
+        type: SHA256
+x-comfystream:
+  env_group: streamdiffusion
+  requirements:
+    # Estimate until measured on the rig; refine from monitor_pid_resources.py.
+    min_vram_mb: 10000
+    min_compute_capability: "8.6"
+  engines:
+    - name: depth-anything
+      output: models/tensorrt/depth-anything/depth_anything_vitl14-fp16.engine
+      inputs: [models/tensorrt/depth-anything/depth_anything_vitl14.onnx]
+      run: [python, "{workspace}/custom_nodes/ComfyUI-Depth-Anything-Tensorrt/export_trt.py",
+            --trt-path, "{output}",
+            --onnx-path, "{workspace}/models/tensorrt/depth-anything/depth_anything_vitl14.onnx"]
+    # UNet / VAE / ControlNet engines are dynamic-shape (384-1024 px, batch 1-4)
+    # and are built by StreamDiffusion itself on the first load per GPU arch.
+  realtime:
+    backend: comfy_workflow
+    model: stabilityai/sd-turbo
+    # Estimate until measured: three ControlNet engines add to the load.
+    cold_start_s: 45
+    env:
+      HF_HUB_CACHE: /workspace/ComfyUI/models
+      HF_HUB_OFFLINE: "1"
+    presets:
+      neon-stage:
+        prompt: a neon-lit concert stage, laser beams, glowing haze, vivid magenta and cyan
+        negative_prompt: blurry, low quality, distorted
+      watercolor:
+        prompt: a soft watercolor painting, flowing pastel colors, paper texture
+        negative_prompt: blurry, low quality, photo
+      anime:
+        prompt: masterpiece, high quality, detailed anime character
+        negative_prompt: blurry, low quality, distorted, 3d render
+      # The pre-ControlNet look: light restyle, no structure conditioning.
+      classic:
+        prompt: masterpiece, high quality, detailed anime character
+        negative_prompt: blurry, low quality, distorted, 3d render
+        t_index_list: [8, 16]
+        depth_scale: 0.0
+        soft_edge_scale: 0.0
+        color_scale: 0.0
+    options:
+      engine_root: /workspace/ComfyUI/models/ComfyStream--engines
+      prompt_nodes: ["59"]
+      params: [prompt, negative_prompt, t_index_list, guidance_scale, delta,
+               depth_scale, soft_edge_scale, color_scale, prompt_transition_s]
+      # Flat param -> index in the workflow's controlnets_json list.
+      controlnet_params: {depth_scale: 0, soft_edge_scale: 1, color_scale: 2}
+      width: 512
+      height: 512

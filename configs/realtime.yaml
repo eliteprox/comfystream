@@ -114,3 +114,21 @@ pipelines:
       prompt_nodes: ["59"]
       width: 512
       height: 512
+
+  sd-turbo-controlnet:
+    # What the pipeline is (workflow, nodes, models, engines, params, presets)
+    # lives in its manifest; this entry only says where and how it runs.
+    # Provision with: comfystream-provision configs/realtime.yaml
+    pipeline: ../pipelines/streamdiffusion/sd-turbo-controlnet
+    app: live/sd-turbo-controlnet
+    port: 8722
+    gpu: GPU-745244ef-3615-57bd-458f-299fe2289f5a  # RTX 3090 Ti; VRAM unmeasured (swaps with the others)
+    # Staged ControlNet build of sd-turbo for client testing; replaces sd-turbo
+    # once signed off. Cold, so it only takes the GPU while it streams.
+    policy: cold
+    capacity: 1
+    session_idle_timeout_s: 15
+    # USD per hour; the orchestrator advertises it per second.
+    price: 0.35
+    currency: usd
+    unit: hour

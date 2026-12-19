@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""ComfyStream voice-agent live-runner: OpenAI Realtime-compatible WebRTC.
+
+Registers as a persistent Livepeer app (default ``live/voice-agent``). A
+client that speaks the OpenAI Realtime WebRTC protocol works unchanged once it
+points at the reserved session URL instead of api.openai.com:
+
+  POST /session    mint an ephemeral client secret (body: session config)
+                   -> {"id", "object": "realtime.session", ..., "client_secret":
+                       {"value", "expires_at"}, "ice_servers": [...]}
+  POST /realtime   Content-Type: application/sdp, Authorization: Bearer <secret>
+                   offer SDP in, answer SDP out (201)
+  GET  /status     engines, capacity, active sessions
+  GET  /healthz
+
+Media: one audio track each way (mic in, agent speech out at 48 kHz). Events:
+the client-created ``oai-events`` data channel carries OpenAI Realtime JSON
+events (see comfystream.voice.agent for the supported set).
+
+The orchestrator proxies HTTP only. WebRTC media flows directly between the
+browser and this host, so the runner host must be reachable over UDP (public
+address, or TURN in --ice-servers).
+
+Livepeer integration (grep ``# Livepeer:``):
+  1. register_runner()
+  2. on_session_release -> close the session's peer connection
+  3. registration.close()
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+import secrets
+import time
+import uuid
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+from aiohttp import web
+from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
+from aiortc.mediastreams import MediaStreamError
+
+from comfystream.voice.agent import (
+    DEFAULT_INSTRUCTIONS,
+    EventError,
+    RealtimeAgentSession,
+    SessionConfig,
+    apply_session_update,
+)
+from comfystream.voice.audio import InboundResampler
+from comfystream.voice.engines import (
+    ChatModel,
+    FasterWhisperSTT,
+    KokoroTTS,
+    OpenAICompatibleChat,
+    SpeechToText,
+    TextToSpeech,
+)
+
+log = logging.getLogger("comfystream-voice-runner")
+
+DEFAULT_APP_ID = "live/voice-agent"
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 8996
+EVENTS_CHANNEL = "oai-events"
+MAX_SDP_BYTES = 64 * 1024
+# Livepeer payment tickets exceed aiohttp's default 8190-byte header limit.
+HEADER_LIMIT_BYTES = 262144
+PENDING_SWEEP_S = 5.0
+WARMUP_TEXT = "Ready."
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerSettings:
+    app_id: str = DEFAULT_APP_ID
+    capacity: int = 1
+    secret_ttl_s: float = 60.0
+    ice_servers: tuple[dict[str, Any], ...] = ()
+    cors_origin: str = "*"
+    defaults: SessionConfig = field(default_factory=SessionConfig)
+
+
+@dataclass(slots=True)
+class PendingSession:
+    session_id: str
+    config: SessionConfig
+    secret: str
+    expires_at: float
+
+
+@dataclass(slots=True)
+class VoiceCall:
+    session_id: str
+    pc: RTCPeerConnection
+    agent: RealtimeAgentSession
+    channel: Any = None
+    outbox: list[str] = field(default_factory=list)
+    tasks: set[asyncio.Task] = field(default_factory=set)
+    closed: bool = False
+
+    def send(self, event: dict[str, Any]) -> None:
+        payload = json.dumps(event)
+        if self.channel is not None and self.channel.readyState == "open":
+            self.channel.send(payload)
+        else:
+            self.outbox.append(payload)
+
+    def flush(self) -> None:
+        while self.outbox and self.channel is not None and self.channel.readyState == "open":
+            self.channel.send(self.outbox.pop(0))
+
+    def spawn(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def close(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        with suppress(Exception):
+            await self.agent.close()
+        for task in list(self.tasks):
+            task.cancel()
+        for task in list(self.tasks):
+            with suppress(asyncio.CancelledError, Exception):
+                await task
+        with suppress(Exception):
+            await self.pc.close()
+
+
+@dataclass(slots=True)
+class Engines:
+    stt: SpeechToText
+    llm: ChatModel
+    tts: TextToSpeech
+
+
+def _cors(settings: RunnerSettings) -> dict[str, str]:
+    return {
+        "Access-Control-Allow-Origin": settings.cors_origin,
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, Livepeer-Session-Id",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Expose-Headers": "Location",
+    }
+
+
+def _error(status: int, code: str, message: str, param: str | None = None) -> web.Response:
+    return web.json_response(
+        {"error": {"type": "invalid_request_error", "code": code, "message": message, "param": param}},
+        status=status,
+    )
+
+
+@web.middleware
+async def _cors_middleware(request: web.Request, handler):
+    settings: RunnerSettings = request.app["settings"]
+    if request.method == "OPTIONS":
+        return web.Response(status=204, headers=_cors(settings))
+    response = await handler(request)
+    response.headers.update(_cors(settings))
+    return response
+
+
+def _session_id(request: web.Request) -> str:
+    # Through the orchestrator every request carries the reserved session id.
+    # Direct (unregistered) use gets a fresh id per minted session.
+    return request.headers.get("Livepeer-Session-Id", "").strip() or f"local-{uuid.uuid4().hex[:12]}"
+
+
+def _occupied(app: web.Application) -> int:
+    _sweep(app)
+    return len(app["calls"]) + len(app["pending"])
+
+
+def _sweep(app: web.Application) -> None:
+    now = time.time()
+    for secret, pending in list(app["pending"].items()):
+        if pending.expires_at <= now:
+            del app["pending"][secret]
+
+
+async def _handle_session(request: web.Request) -> web.Response:
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    engines: Engines = app["engines"]
+    session_id = _session_id(request)
+    if session_id in app["calls"]:
+        return _error(409, "session_active", "this session already has a connected call")
+    for secret, pending in list(app["pending"].items()):
+        if pending.session_id == session_id:
+            del app["pending"][secret]
+    if _occupied(app) >= settings.capacity:
+        return _error(503, "capacity_unavailable", "runner is at capacity")
+    raw = await request.read()
+    try:
+        body = json.loads(raw or b"{}") if request.method == "POST" else dict(request.query)
+    except json.JSONDecodeError:
+        return _error(400, "invalid_json", "request body must be JSON")
+    if not isinstance(body, dict):
+        return _error(400, "invalid_body", "request body must be a JSON object")
+    body.pop("model", None)  # the runner serves one configured model
+    try:
+        config = apply_session_update(settings.defaults, body, engines.tts.voices())
+    except EventError as exc:
+        return _error(400, exc.code, exc.message, exc.param)
+    secret = f"ek_{secrets.token_urlsafe(24)}"
+    expires_at = time.time() + settings.secret_ttl_s
+    app["pending"][secret] = PendingSession(session_id, config, secret, expires_at)
+    payload = config.to_json(session_id=session_id, stt_model=engines.stt.name)
+    payload["client_secret"] = {"value": secret, "expires_at": int(expires_at)}
+    payload["ice_servers"] = list(settings.ice_servers)
+    return web.json_response(payload)
+
+
+def _bearer(request: web.Request) -> str:
+    header = request.headers.get("Authorization", "")
+    return header[7:].strip() if header.lower().startswith("bearer ") else ""
+
+
+def _ice_configuration(settings: RunnerSettings) -> RTCConfiguration:
+    servers = [
+        RTCIceServer(
+            urls=server["urls"],
+            username=server.get("username"),
+            credential=server.get("credential"),
+        )
+        for server in settings.ice_servers
+    ]
+    return RTCConfiguration(iceServers=servers)
+
+
+async def _pump_audio(call: VoiceCall, track) -> None:
+    resample = InboundResampler()
+    try:
+        while True:
+            frame = await track.recv()
+            call.agent.feed_audio(resample(frame))
+    except (MediaStreamError, asyncio.CancelledError):
+        pass
+    except Exception:
+        log.exception("inbound audio failed session=%s", call.session_id)
+
+
+def _attach_channel(call: VoiceCall, channel) -> None:
+    if channel.label != EVENTS_CHANNEL:
+        log.info("ignoring data channel %r session=%s", channel.label, call.session_id)
+        return
+    call.channel = channel
+
+    @channel.on("open")
+    def _on_open() -> None:
+        call.flush()
+
+    @channel.on("message")
+    def _on_message(message: Any) -> None:
+        try:
+            event = json.loads(message)
+        except (TypeError, json.JSONDecodeError):
+            call.agent.emit_error(EventError("invalid_json", "events must be JSON text"))
+            return
+        call.spawn(call.agent.handle_event(event))
+
+    if channel.readyState == "open":
+        call.flush()
+
+
+async def _handle_realtime(request: web.Request) -> web.Response:
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    engines: Engines = app["engines"]
+    if request.content_type != "application/sdp":
+        return _error(415, "unsupported_media_type", "body must be application/sdp")
+    _sweep(app)
+    pending: PendingSession | None = app["pending"].pop(_bearer(request), None)
+    if pending is None:
+        return _error(401, "invalid_client_secret", "missing, expired or already used client secret")
+    header_session = request.headers.get("Livepeer-Session-Id", "").strip()
+    if header_session and header_session != pending.session_id:
+        return _error(403, "session_mismatch", "client secret belongs to a different session")
+    # read() waits for the whole body; content.read(n) can return one chunk of a
+    # chunked upload (the orchestrator proxy streams bodies) and truncate the SDP.
+    if (request.content_length or 0) > MAX_SDP_BYTES:
+        return _error(413, "sdp_too_large", "offer SDP is too large")
+    raw = await request.read()
+    if len(raw) > MAX_SDP_BYTES:
+        return _error(413, "sdp_too_large", "offer SDP is too large")
+    offer = raw.decode("utf-8", "replace")
+    if "m=audio" not in offer:
+        return _error(400, "invalid_sdp", "offer must include an audio m-line")
+
+    pc = RTCPeerConnection(_ice_configuration(settings))
+    call: VoiceCall | None = None
+
+    def _send(event: dict[str, Any]) -> None:
+        if call is not None:
+            call.send(event)
+
+    agent = RealtimeAgentSession(
+        session_id=pending.session_id,
+        config=pending.config,
+        stt=engines.stt,
+        llm=engines.llm,
+        tts=engines.tts,
+        send=_send,
+    )
+    call = VoiceCall(session_id=pending.session_id, pc=pc, agent=agent)
+    app["calls"][pending.session_id] = call
+
+    @pc.on("datachannel")
+    def _on_datachannel(channel) -> None:
+        _attach_channel(call, channel)
+
+    @pc.on("track")
+    def _on_track(track) -> None:
+        if track.kind == "audio":
+            call.spawn(_pump_audio(call, track))
+
+    @pc.on("connectionstatechange")
+    async def _on_state() -> None:
+        log.info("session=%s connection=%s", call.session_id, pc.connectionState)
+        if pc.connectionState in ("failed", "closed"):
+            await _end_call(app, call.session_id)
+
+    try:
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=offer, type="offer"))
+        pc.addTrack(agent.track)
+        answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+    except Exception as exc:
+        log.exception("SDP negotiation failed session=%s", pending.session_id)
+        await _end_call(app, pending.session_id)
+        return _error(400, "invalid_sdp", f"could not negotiate offer: {str(exc)[:200]}")
+    agent.start()
+    log.info("call started session=%s voice=%s", pending.session_id, pending.config.voice)
+    return web.Response(
+        status=201,
+        text=pc.localDescription.sdp,
+        content_type="application/sdp",
+        headers={"Location": f"/realtime/{pending.session_id}"},
+    )
+
+
+async def _end_call(app: web.Application, session_id: str) -> None:
+    call: VoiceCall | None = app["calls"].pop(session_id, None)
+    if call is not None:
+        await call.close()
+        log.info("call ended session=%s stats=%s", session_id, call.agent.stats)
+
+
+async def _handle_hangup(request: web.Request) -> web.Response:
+    session_id = request.match_info["session_id"]
+    header_session = request.headers.get("Livepeer-Session-Id", "").strip()
+    if header_session and header_session != session_id:
+        return _error(403, "session_mismatch", "cannot end a different session")
+    if session_id not in request.app["calls"]:
+        return _error(404, "session_not_found", "no active call for this session")
+    await _end_call(request.app, session_id)
+    return web.json_response({"session": session_id, "status": "ended"})
+
+
+async def _on_session_release(app: web.Application, event: Any) -> None:
+    session_id = getattr(event, "session_id", "") or ""
+    for secret, pending in list(app["pending"].items()):
+        if pending.session_id == session_id:
+            del app["pending"][secret]
+    if session_id in app["calls"]:
+        log.info("orchestrator released session %s; hanging up", session_id)
+        await _end_call(app, session_id)
+
+
+async def _handle_status(request: web.Request) -> web.Response:
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    engines: Engines = app["engines"]
+    return web.json_response(
+        {
+            "app": settings.app_id,
+            "protocol": "openai-realtime-webrtc",
+            "capacity": settings.capacity,
+            "available": max(0, settings.capacity - _occupied(app)),
+            "engines": {"stt": engines.stt.name, "llm": engines.llm.name, "tts": engines.tts.name},
+            "voices": engines.tts.voices(),
+            "defaults": settings.defaults.to_json(session_id="", stt_model=engines.stt.name),
+            "sessions": [call.agent.describe() for call in app["calls"].values()],
+        }
+    )
+
+
+async def _handle_healthz(request: web.Request) -> web.Response:
+    app = request.app
+    settings: RunnerSettings = app["settings"]
+    return web.json_response({"ok": True, "app": settings.app_id, "available": settings.capacity - _occupied(app)})
+
+
+async def _sweeper(app: web.Application) -> None:
+    while True:
+        await asyncio.sleep(PENDING_SWEEP_S)
+        _sweep(app)
+
+
+def build_app(
+    engines: Engines,
+    settings: RunnerSettings,
+    *,
+    on_startup: Callable[[web.Application], Any] | None = None,
+    on_cleanup: Callable[[web.Application], Any] | None = None,
+) -> web.Application:
+    app = web.Application(
+        middlewares=[_cors_middleware],
+        client_max_size=1024 * 1024,
+        handler_args={"max_line_size": HEADER_LIMIT_BYTES, "max_field_size": HEADER_LIMIT_BYTES},
+    )
+    app["engines"] = engines
+    app["settings"] = settings
+    app["pending"] = {}
+    app["calls"] = {}
+
+    async def _start(app: web.Application) -> None:
+        app["sweeper"] = asyncio.create_task(_sweeper(app))
+        if on_startup is not None:
+            await on_startup(app)
+
+    async def _stop(app: web.Application) -> None:
+        app["sweeper"].cancel()
+        with suppress(asyncio.CancelledError):
+            await app["sweeper"]
+        for session_id in list(app["calls"]):
+            await _end_call(app, session_id)
+        if on_cleanup is not None:
+            await on_cleanup(app)
+
+    app.on_startup.append(_start)
+    app.on_cleanup.append(_stop)
+    app.router.add_post("/session", _handle_session)
+    app.router.add_get("/session", _handle_session)
+    app.router.add_post("/realtime", _handle_realtime)
+    app.router.add_delete("/realtime/{session_id}", _handle_hangup)
+    app.router.add_get("/status", _handle_status)
+    app.router.add_get("/healthz", _handle_healthz)
+    app.router.add_route("OPTIONS", "/{tail:.*}", _handle_healthz)
+    return app
+
+
+def parse_ice_servers(raw: str) -> tuple[dict[str, Any], ...]:
+    """JSON list of RTCIceServer dicts, or comma-separated stun:/turn: URLs."""
+    raw = raw.strip()
+    if not raw:
+        return ()
+    if raw.startswith("["):
+        servers = json.loads(raw)
+        if not isinstance(servers, list) or not all(isinstance(s, dict) and s.get("urls") for s in servers):
+            raise ValueError("ICE servers JSON must be a list of objects with urls")
+        return tuple(servers)
+    return tuple({"urls": url.strip()} for url in raw.split(",") if url.strip())
+
+
+def _parse_args() -> argparse.Namespace:
+    env = os.environ.get
+    parser = argparse.ArgumentParser(description="ComfyStream realtime voice-agent live-runner.")
+    parser.add_argument("--orchestrator", default=env("LIVEPEER_ORCH_URL", ""), help="Empty serves without registering.")
+    parser.add_argument("--orchSecret", default=env("LIVEPEER_ORCH_SECRET", ""))
+    parser.add_argument("--runner-url", default=env("LIVEPEER_RUNNER_URL", f"http://127.0.0.1:{DEFAULT_PORT}"))
+    parser.add_argument("--app-id", default=env("LIVEPEER_APP_ID", DEFAULT_APP_ID))
+    parser.add_argument("--host", default=env("VOICE_RUNNER_HOST", DEFAULT_HOST))
+    parser.add_argument("--port", type=int, default=int(env("VOICE_RUNNER_PORT", str(DEFAULT_PORT))))
+    parser.add_argument("--price", type=float, default=float(env("VOICE_RUNNER_PRICE", "0.001")), help="USD per hour.")
+    parser.add_argument("--capacity", type=int, default=int(env("VOICE_RUNNER_CAPACITY", "1")))
+    parser.add_argument("--secret-ttl", type=float, default=float(env("VOICE_SECRET_TTL_S", "60")))
+    parser.add_argument("--ice-servers", default=env("VOICE_ICE_SERVERS", "stun:stun.l.google.com:19302"))
+    parser.add_argument("--cors-origin", default=env("VOICE_CORS_ORIGIN", "*"))
+    parser.add_argument("--llm-url", default=env("VOICE_LLM_URL", "http://127.0.0.1:8000/v1"), help="OpenAI-compatible base URL.")
+    parser.add_argument("--llm-model", default=env("VOICE_LLM_MODEL", ""))
+    parser.add_argument("--stt-model", default=env("VOICE_STT_MODEL", "large-v3-turbo"))
+    parser.add_argument("--stt-device", default=env("VOICE_STT_DEVICE", "cuda"))
+    parser.add_argument("--stt-compute-type", default=env("VOICE_STT_COMPUTE_TYPE", "float16"))
+    parser.add_argument("--tts-model", default=env("VOICE_TTS_MODEL", "/workspace/models/kokoro/kokoro-v1.0.onnx"))
+    parser.add_argument("--tts-voices", default=env("VOICE_TTS_VOICES", "/workspace/models/kokoro/voices-v1.0.bin"))
+    parser.add_argument("--tts-device", choices=("cpu", "cuda"), default=env("VOICE_TTS_DEVICE", "cpu"))
+    parser.add_argument("--voice", default=env("VOICE_DEFAULT_VOICE", "alloy"))
+    parser.add_argument("--instructions", default=env("VOICE_INSTRUCTIONS", DEFAULT_INSTRUCTIONS))
+    parser.add_argument("--skip-warmup", action="store_true")
+    return parser.parse_args()
+
+
+async def _warmup(engines: Engines, voice: str) -> None:
+    started = time.monotonic()
+    await engines.tts.synthesize(WARMUP_TEXT, voice)
+    await engines.stt.transcribe(np.zeros(16000, dtype=np.int16))
+    log.info("engines warm in %.1fs", time.monotonic() - started)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    args = _parse_args()
+    if not args.llm_model:
+        raise SystemExit("--llm-model / VOICE_LLM_MODEL is required (model served at --llm-url)")
+    stt = FasterWhisperSTT(args.stt_model, device=args.stt_device, compute_type=args.stt_compute_type)
+    tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
+    llm = OpenAICompatibleChat(args.llm_url, args.llm_model, api_key=os.environ.get("VOICE_LLM_API_KEY", ""))
+    engines = Engines(stt=stt, llm=llm, tts=tts)
+    settings = RunnerSettings(
+        app_id=args.app_id,
+        capacity=args.capacity,
+        secret_ttl_s=args.secret_ttl,
+        ice_servers=parse_ice_servers(args.ice_servers),
+        cors_origin=args.cors_origin,
+        defaults=SessionConfig(model=args.llm_model, instructions=args.instructions, voice=args.voice),
+    )
+
+    async def _on_startup(app: web.Application) -> None:
+        await asyncio.to_thread(stt.load)
+        await asyncio.to_thread(tts.load)
+        await llm.start()
+        if args.voice not in tts.voices():
+            raise SystemExit(f"--voice {args.voice!r} is not one of {tts.voices()}")
+        if not args.skip_warmup:
+            await _warmup(engines, args.voice)
+        app["registration"] = None
+        if not args.orchestrator:
+            log.info("serving %s without registration on :%s", args.app_id, args.port)
+            return
+        from livepeer_gateway.live_runner import register_runner
+
+        from comfystream.realtime.gpu import pinned_gpu
+
+        async def _release(event: Any) -> None:
+            await _on_session_release(app, event)
+
+        metadata = json.dumps(
+            {
+                "protocol": "openai-realtime-webrtc",
+                "inputs": ["audio", "text"],
+                "outputs": ["audio", "text"],
+                "llm": args.llm_model,
+                "stt": args.stt_model,
+                "tts": tts.name,
+                "surfaces": ["session", "realtime", "status"],
+            },
+            separators=(",", ":"),
+        )
+        app["registration"] = await register_runner(  # Livepeer: 1
+            args.orchestrator,
+            secret=args.orchSecret,
+            runner_url=args.runner_url,
+            app=args.app_id,
+            mode="persistent",
+            capacity=args.capacity,
+            price=args.price,
+            currency="usd",
+            unit="hour",
+            metadata=metadata,
+            gpu=pinned_gpu(),
+            on_session_release=_release,  # Livepeer: 2
+        )
+        log.info(
+            "registered app=%s runner_id=%s orchestrator=%s runner_url=%s",
+            args.app_id,
+            app["registration"].runner_id,
+            args.orchestrator,
+            args.runner_url,
+        )
+
+    async def _on_cleanup(app: web.Application) -> None:
+        with suppress(Exception):
+            await llm.close()
+        registration = app.get("registration")
+        if registration is not None:
+            with suppress(Exception):
+                await registration.close()  # Livepeer: 3
+
+    app = build_app(engines, settings, on_startup=_on_startup, on_cleanup=_on_cleanup)
+    web.run_app(app, host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

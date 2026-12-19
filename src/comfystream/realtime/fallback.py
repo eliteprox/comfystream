@@ -13,7 +13,7 @@ import av
 import numpy as np
 from PIL import Image
 
-from comfystream.realtime.spec import DEFAULT_FALLBACK, HEX_COLOR
+from comfystream.realtime.spec import DEFAULT_FALLBACK, HEX_COLOR, LAST_FRAME_FALLBACK
 
 log = logging.getLogger(__name__)
 
@@ -56,9 +56,28 @@ class FallbackFrames:
         self._height = height
         self._rendered: dict[str, np.ndarray] = {}
 
-    def frame(self, name: str | None, pts: int | None, time_base) -> av.VideoFrame:
+    def _source(self, key: str) -> str:
+        return LAST_FRAME_FALLBACK if key == LAST_FRAME_FALLBACK else self._sources.get(key, "")
+
+    def frame(
+        self,
+        name: str | None,
+        pts: int | None,
+        time_base,
+        last: av.VideoFrame | None = None,
+    ) -> av.VideoFrame:
+        """Render fallback ``name``. "last" repeats ``last`` (the slate until one exists)."""
         key = name or DEFAULT_FALLBACK
-        rgb = self._rendered.get(key)
+        rgb = None
+        if self._source(key) == LAST_FRAME_FALLBACK:
+            if last is not None and (last.width, last.height) == (self._width, self._height):
+                rgb = last.to_ndarray(format="rgb24")
+            else:
+                key = "" if key == DEFAULT_FALLBACK else DEFAULT_FALLBACK
+                if self._source(key) == LAST_FRAME_FALLBACK:
+                    key = ""
+        if rgb is None:
+            rgb = self._rendered.get(key)
         if rgb is None:
             rgb = render_fallback(self._sources.get(key, ""), self._width, self._height)
             self._rendered[key] = rgb

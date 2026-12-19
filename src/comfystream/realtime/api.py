@@ -19,7 +19,7 @@ from typing import Any
 from aiohttp import web
 
 from comfystream.realtime.params import ParamError, validate_params
-from comfystream.realtime.spec import DEFAULT_FALLBACK, RealtimePipelineSpec
+from comfystream.realtime.spec import DEFAULT_FALLBACK, LAST_FRAME_FALLBACK, RealtimePipelineSpec
 
 METADATA_ID_KEYS = ("room_id", "venue_id", "customer_id", "booking_id")
 ENVIRONMENTS = ("test", "pilot", "production")
@@ -160,7 +160,7 @@ def parse_session_request(
         params = validate_params(spec.backend, raw_params, spec.options.get("params"))
     except ParamError as exc:
         raise ApiError(400, exc.code, exc.message, exc.field) from exc
-    fallbacks = {DEFAULT_FALLBACK: "", **spec.fallbacks}
+    fallbacks = {DEFAULT_FALLBACK: "", LAST_FRAME_FALLBACK: "", **spec.fallbacks}
     return SessionRequest(
         params=params,
         preset=_choice(body, "preset", spec.presets),

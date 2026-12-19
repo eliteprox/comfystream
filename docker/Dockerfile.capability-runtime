@@ -1,5 +1,8 @@
 # Build with scripts/build_capability_runtime.py: its context contains only
 # committed source, never local models, credentials, or untracked handovers.
+# Live images also move node packs to the commits their pipeline manifests pin
+# (configs/realtime.yaml -> pipelines/*/snapshot.yaml); models and TensorRT
+# engines are provisioned on the host, where the model volume and GPU are.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 ARG VENV=/opt/venv
@@ -17,7 +20,11 @@ RUN test ${#SOURCE_REVISION} -eq 40 \
     && "${UV_BIN}" pip install --python "${VENV}/bin/python" \
        --constraint /opt/migration-source/requirements-linux-media.lock \
        "/opt/migration-source[capabilities,media,live-runner,ffmpeg,dev]" \
-    && "${VENV}/bin/python" /opt/migration-source/docker/configure_headless_runtime.py "${RUNNER_ROLE}"
+    && "${VENV}/bin/python" /opt/migration-source/docker/configure_headless_runtime.py "${RUNNER_ROLE}" \
+    && if [ "${RUNNER_ROLE}" = live ]; then \
+         "${VENV}/bin/python" -m comfystream.pipelines.provision \
+           /opt/migration-source/configs/realtime.yaml --only nodes; \
+       fi
 LABEL org.opencontainers.image.revision=${SOURCE_REVISION} \
     net.eliteencoder.registry-revision=${REGISTRY_REVISION} \
     net.eliteencoder.source-archive-sha256=${SOURCE_ARCHIVE_SHA256}

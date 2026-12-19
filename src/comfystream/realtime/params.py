@@ -22,9 +22,15 @@ class Param:
     allow_empty: bool = False
     max_chars: int | None = None
     choices: tuple[str, ...] | None = None
+    # list params: a strictly ascending list of ints, each within minimum..maximum.
+    max_items: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         out: dict[str, Any] = {"type": self.kind.__name__, "description": self.description}
+        if self.kind is list:
+            out["items"] = "int"
+            if self.max_items is not None:
+                out["max_items"] = self.max_items
         if self.minimum is not None:
             out["minimum"] = self.minimum
         if self.maximum is not None:
@@ -47,6 +53,24 @@ H3_RESOLUTION = Param(
     "Output size. 512x320 is refused on GPUs with 32 GB or less.",
     choices=("448x256", "512x320"),
 )
+# StreamDiffusion (comfy_workflow pipelines whose sampler accepts them).
+T_INDEX_LIST = Param(
+    list,
+    "Denoising timesteps, ascending. Lower first index = stronger restyle; "
+    "e.g. [16, 32] keeps more of the camera, [0, 10, 20, 24] restyles almost fully.",
+    0,
+    99,
+    max_items=4,
+)
+GUIDANCE_SCALE = Param(float, "Prompt adherence (1.0 for turbo models).", 0.1, 20.0)
+DELTA = Param(float, "Virtual residual noise multiplier; higher = more variation.", 0.0, 3.0)
+DEPTH_SCALE = Param(float, "Depth ControlNet strength; holds the performer's shape.", 0.0, 1.0)
+SOFT_EDGE_SCALE = Param(float, "Soft-edge (HED) ControlNet strength; sharpens faces.", 0.0, 1.0)
+COLOR_SCALE = Param(float, "Color ControlNet strength; keeps the room's lighting.", 0.0, 1.0)
+PROMPT_TRANSITION_S = Param(
+    float, "Seconds to ease (slerp) from the old prompt to a new one; 0 cuts.", 0.0, 10.0
+)
+
 FFMPEG_HEIGHT = Param(int, "Output height in pixels. Width follows the frame.", 144, 2160)
 FFMPEG_ROTATION = Param(int, "Clockwise rotation. 0, 90, 180, or 270.", 0, 270)
 FFMPEG_FLIP = Param(str, "Mirror the frame.", choices=("none", "horizontal", "vertical"))
@@ -60,6 +84,16 @@ PARAM_SCHEMAS: dict[str, dict[str, Param]] = {
     "comfy_workflow": {
         "prompt": PROMPT,
         "negative_prompt": NEGATIVE_PROMPT,
+    },
+    # Not a backend: StreamDiffusion params a comfy_workflow opts into via options.params.
+    "streamdiffusion": {
+        "t_index_list": T_INDEX_LIST,
+        "guidance_scale": GUIDANCE_SCALE,
+        "delta": DELTA,
+        "depth_scale": DEPTH_SCALE,
+        "soft_edge_scale": SOFT_EDGE_SCALE,
+        "color_scale": COLOR_SCALE,
+        "prompt_transition_s": PROMPT_TRANSITION_S,
     },
     "h3_clip": {
         "prompt": H3_PROMPT,
@@ -82,7 +116,41 @@ class ParamError(ValueError):
         self.message = message
 
 
+def _coerce_index_list(name: str, param: Param, value: Any) -> list[int]:
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.strip().strip("[]").split(",")]
+        try:
+            value = [int(part) for part in parts if part]
+        except ValueError:
+            raise ParamError(
+                "invalid_param", name, f"{name} must be a list of integers"
+            ) from None
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ParamError("invalid_param", name, f"{name} must be a non-empty list of integers")
+    items: list[int] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or (
+            isinstance(item, float) and not item.is_integer()
+        ):
+            raise ParamError("invalid_param", name, f"{name} must be a list of integers")
+        item = int(item)
+        if param.minimum is not None and item < param.minimum:
+            raise ParamError("invalid_param", name, f"{name} items must be >= {param.minimum}")
+        if param.maximum is not None and item > param.maximum:
+            raise ParamError("invalid_param", name, f"{name} items must be <= {param.maximum}")
+        items.append(item)
+    if param.max_items is not None and len(items) > param.max_items:
+        raise ParamError(
+            "invalid_param", name, f"{name} must have at most {param.max_items} items"
+        )
+    if any(later <= earlier for earlier, later in zip(items, items[1:])):
+        raise ParamError("invalid_param", name, f"{name} must be strictly ascending")
+    return items
+
+
 def _coerce(name: str, param: Param, value: Any) -> Any:
+    if param.kind is list:
+        return _coerce_index_list(name, param, value)
     if param.kind is str:
         if not isinstance(value, str):
             raise ParamError("invalid_param", name, f"{name} must be a string")

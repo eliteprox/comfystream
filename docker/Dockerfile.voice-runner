@@ -1,0 +1,46 @@
+# Voice-agent live-runner: OpenAI Realtime-compatible WebRTC on Livepeer.
+#
+# Thin overlay on the live-runner image, which already ships aiortc,
+# faster-whisper (CTranslate2, CUDA 12 + cuDNN 9), onnxruntime and the pinned
+# livepeer-gateway fork. Adds Kokoro TTS and the voice package.
+#
+#   docker compose -f docker-compose.voice-runner.yml up -d --build
+ARG BASE_IMAGE=comfystream-live:d90eae9
+FROM ${BASE_IMAGE}
+
+ARG KOKORO_ONNX_VERSION=0.6.1
+ARG KOKORO_RELEASE=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
+ARG KOKORO_MODEL_SHA256=7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5
+ARG KOKORO_VOICES_SHA256=bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
+
+RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
+  && conda activate comfystream \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" "kokoro-onnx==${KOKORO_ONNX_VERSION}" \
+  && mkdir -p /workspace/models/kokoro \
+  && wget -q -O /workspace/models/kokoro/kokoro-v1.0.onnx "${KOKORO_RELEASE}/kokoro-v1.0.onnx" \
+  && wget -q -O /workspace/models/kokoro/voices-v1.0.bin "${KOKORO_RELEASE}/voices-v1.0.bin" \
+  && echo "${KOKORO_MODEL_SHA256}  /workspace/models/kokoro/kokoro-v1.0.onnx" | sha256sum -c - \
+  && echo "${KOKORO_VOICES_SHA256}  /workspace/models/kokoro/voices-v1.0.bin" | sha256sum -c - \
+  && python -c "import aiortc, faster_whisper, kokoro_onnx, livepeer_gateway"'
+
+# Base images install comfystream at different roots (/workspace/comfystream/src
+# or /opt/migration-source/src), so place the new modules next to whichever
+# package the interpreter actually imports.
+COPY src/comfystream/voice /tmp/voice-src/voice
+COPY src/comfystream/server/voice_runner.py /tmp/voice-src/voice_runner.py
+COPY docker/entrypoint.sh /workspace/comfystream/docker/entrypoint.sh
+RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
+  && conda activate comfystream \
+  && cd /workspace/comfystream \
+  && PKG="$(python -c "import comfystream, os; print(os.path.dirname(comfystream.__file__) if comfystream.__file__ else list(comfystream.__path__)[0])")" \
+  && echo "comfystream package: ${PKG}" \
+  && rm -rf "${PKG}/voice" && cp -r /tmp/voice-src/voice "${PKG}/voice" \
+  && cp /tmp/voice-src/voice_runner.py "${PKG}/server/voice_runner.py" \
+  && rm -rf /tmp/voice-src \
+  && chmod +x /workspace/comfystream/docker/entrypoint.sh \
+  && python -c "import comfystream.server.voice_runner, comfystream.realtime.gpu"'
+
+EXPOSE 8996
+
+ENTRYPOINT ["/workspace/comfystream/docker/entrypoint.sh"]
+CMD ["--voice-runner"]
