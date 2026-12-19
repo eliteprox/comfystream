@@ -226,7 +226,7 @@ def test_hold_drops_the_oldest_past_two_files():
 def test_expired_request_is_unknown():
     hold = SwarmHold()
     offered = hold.offer(b"abc", "video/mp4")
-    hold._items[offered["request_id"]].created = 0
+    hold._items[offered["request_id"]].created -= hold.ttl_s + 1
 
     async def scenario():
         with pytest.raises(SwarmProtocolError) as caught:
