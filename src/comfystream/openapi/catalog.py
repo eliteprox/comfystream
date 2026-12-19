@@ -19,7 +19,7 @@ VERSION = "2.0.0"
 PATHS = {
     "images_generations": "/v1/images/generations",
     "audio_transcriptions": "/v1/audio/transcriptions",
-    "image_transformations": "/v1/image-transformations",
+    "image_transformations": "/v1/images/edits",
     "music_generations": "/v1/music/generations",
     "meshes_generations": "/v1/meshes/generations",
 }
@@ -100,6 +100,12 @@ def _json_request(operation: str, schema: Schema) -> dict[str, Any]:
         properties["image"]["description"] = (
             "Inline data URL with base64 encoded image; paths and remote URLs are rejected."
         )
+    if operation == "image_transformations":
+        properties["response_format"] = {"type": "string", "const": "b64_json"}
+        properties["n"] = {"type": "integer", "const": 1}
+        binary = copy.deepcopy(schema)
+        binary["properties"]["image"] = {"type": "string", "format": "binary"}
+        return {"multipart/form-data": {"schema": binary}, **json_content(schema)}
     return json_content(schema)
 
 
