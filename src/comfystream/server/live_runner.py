@@ -1018,8 +1018,10 @@ def main() -> None:
         with suppress(Exception):
             await app["registration"].close()  # Livepeer: 3
 
+    from comfystream.server.catalog_runner import unknown_route
+
     app = web.Application(
-        middlewares=[_workflow_admission],
+        middlewares=[unknown_route, _workflow_admission],
         client_max_size=client_max_size,
         handler_args={
             "max_line_size": HEADER_LIMIT_BYTES,

@@ -227,7 +227,7 @@ call. The runner listens on loopback, so the address has to be a published copy:
    Check that `release show ID --project openapi --json` names that runner-openapi commit, then
    `release approve ID --proof PROOF` with the proof it shows, and `release promote ID --wait`.
    The files open without signing in.
-2. The voice compose file takes the address from `VOICE_REVISION`. Elsewhere set
+2. The voice runner builds its address from `VOICE_REVISION` in that folder. Elsewhere set
    `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that folder, or
    `openapi_url` on a model in the catalog runner's deployment file, which
    [its deployment](deploy-catalog.md) does for you. The address must be https.

@@ -8,6 +8,9 @@ from urllib.parse import urlsplit
 
 Schema = dict[str, Any]
 
+# Each commit's published documents sit in a folder of their own, never changed once published.
+DOCUMENTS = "https://openapi.edge.eliteencoder.net/runners/comfystream"
+
 # Paths are relative to the app the caller reached through the network, never to
 # the address the document was downloaded from.
 SERVERS = [

@@ -176,6 +176,32 @@ def capability_openapi(name, spec):
     }
 
 
+@web.middleware
+async def unknown_route(request, handler):
+    """Answer a wrong catalog path the way OpenAI's API does, naming the route served."""
+    try:
+        return await handler(request)
+    except (web.HTTPNotFound, web.HTTPMethodNotAllowed) as exc:
+        routes = request.app.get("catalog_routes", {})
+        parts = request.path.split("/", 3)
+        if len(parts) > 2 and parts[1] == "catalog" and parts[2] in routes:
+            sent = "/" + (parts[3] if len(parts) > 3 else "")
+            message = f"Invalid URL ({request.method} {sent}); use POST {routes[parts[2]]}"
+        else:
+            message = f"Invalid URL ({request.method} {request.path})"
+        return web.json_response(
+            {
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": message,
+                    "param": None,
+                    "code": "unknown_url",
+                }
+            },
+            status=exc.status,
+        )
+
+
 def mount(app: web.Application, client, config, *, orchestrator, secret, runner_url, register_fn=None):
     """Serve the catalog routes, registrations and lifecycle inside ``app``.
 
@@ -185,6 +211,7 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
     entries = declarations(client, config)
     if not runner_url.startswith("http://127.0.0.1:"):
         raise ValueError("This runner must share the orchestrator host and use loopback")
+    app["catalog_routes"] = {name: path for name, (_, _, path, _) in entries.items()}
     registrations = []
 
     async def lifecycle(app):
@@ -417,33 +444,9 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
 
 
 def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=None):
-    routes = {name: path for name, (_, _, path, _) in declarations(client, config).items()}
-
-    @web.middleware
-    async def unknown_route(request, handler):
-        """Answer a wrong path the way OpenAI's API does, naming the route this process serves."""
-        try:
-            return await handler(request)
-        except (web.HTTPNotFound, web.HTTPMethodNotAllowed) as exc:
-            parts = request.path.split("/", 3)
-            if len(parts) > 2 and parts[1] == "catalog" and parts[2] in routes:
-                sent = "/" + (parts[3] if len(parts) > 3 else "")
-                message = f"Invalid URL ({request.method} {sent}); use POST {routes[parts[2]]}"
-            else:
-                message = f"Invalid URL ({request.method} {request.path})"
-            return web.json_response(
-                {
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": message,
-                        "param": None,
-                        "code": "unknown_url",
-                    }
-                },
-                status=exc.status,
-            )
-
-    app = web.Application(client_max_size=32 * 1024 * 1024, middlewares=[unknown_route])
+    app = web.Application(
+        client_max_size=32 * 1024 * 1024, middlewares=[unknown_route]
+    )
     mount(app, client, config, orchestrator=orchestrator, secret=secret, runner_url=runner_url, register_fn=register_fn)
     return app
 

@@ -72,7 +72,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 
-from comfystream.openapi.common import openapi_link
+from comfystream.openapi.common import DOCUMENTS, openapi_link
 from comfystream.openapi.voice import voice_document
 from comfystream.voice import beta
 from comfystream.voice.agent import RealtimeAgentSession, TurnPolicy
@@ -793,7 +793,12 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--app-id", default=env("LIVEPEER_APP_ID", DEFAULT_APP_ID))
     parser.add_argument(
         "--openapi-url",
-        default=env("VOICE_OPENAPI_URL", ""),
+        default=env("VOICE_OPENAPI_URL", "")
+        or (
+            f"{DOCUMENTS}/{env('VOICE_REVISION', '')}/voice-agent.openapi.json"
+            if env("VOICE_REVISION")
+            else ""
+        ),
         help="Published address of this app's OpenAPI document, advertised in discovery.",
     )
     parser.add_argument("--host", default=env("VOICE_RUNNER_HOST", DEFAULT_HOST))

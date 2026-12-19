@@ -16,7 +16,7 @@ secrets file.
 Push the commit, then [publish its documents](voice-agent.md#advertise-the-openapi-document)
 unless that folder exists already. Wait until
 `https://openapi.edge.eliteencoder.net/runners/comfystream/$REV/voice-agent.openapi.json`
-downloads without signing in.
+downloads without signing in. Step 3's `VOICE_REVISION` makes the runner advertise it.
 
 ## 2. Build the image
 

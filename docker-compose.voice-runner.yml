@@ -149,7 +149,6 @@ services:
       - VOICE_CORS_ORIGIN=${VOICE_CORS_ORIGIN:-*}
       - VOICE_STOP_SESSION_ON_HANGUP=${VOICE_STOP_SESSION_ON_HANGUP:-1}
       - VOICE_CONTROL_ORIGINS=${VOICE_CONTROL_ORIGINS:-}
-      - VOICE_OPENAPI_URL=https://openapi.edge.eliteencoder.net/runners/comfystream/${VOICE_REVISION:?}/voice-agent.openapi.json
       # By the environment, not the command line, where any process list would show it.
       - LIVEPEER_ORCH_SECRET=${LIVEPEER_ORCH_SECRET:?set it in the secrets file}
     volumes:

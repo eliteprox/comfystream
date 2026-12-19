@@ -9,8 +9,7 @@ import json
 import os
 from pathlib import Path
 
-# Each commit's documents sit in a folder of their own there, never changed once published.
-DOCUMENTS = "https://openapi.edge.eliteencoder.net/runners/comfystream"
+from comfystream.openapi.common import DOCUMENTS
 
 
 def render(settings, record):
