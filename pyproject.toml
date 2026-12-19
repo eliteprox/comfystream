@@ -11,7 +11,7 @@ dependencies = [
     "configargparse<1.10",
     "asyncio",
     "setuptools>=70,<81",
-    "comfyui @ git+https://github.com/hiddenswitch/ComfyUI.git@7259c252ad745c12dd2412cc67f8e8163d0bbad1",
+    "comfyui @ git+https://github.com/eliteprox/forks-pip-and-uv-installable-ComfyUI.git@a178b53bde7782b46a41eb12bfbee1bfc2feb4a2",
     "aiortc",
     "aiohttp",
     "aiohttp_cors",
@@ -22,9 +22,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "ruff"]
+dev = ["pytest", "pytest-cov", "pytest-asyncio", "ruff"]
 server = [
     "pytrickle @ git+https://github.com/livepeer/pytrickle.git@v0.1.8"
+]
+live-runner = [
+    "nvidia-ml-py>=12",
+    "livepeer-gateway @ git+https://github.com/eliteprox/livepeer-python-gateway.git@796ca2dc833ef3c5981260c50d948639640f2895",
+    "av",
+    "pyyaml",
 ]
 
 [project.urls]
