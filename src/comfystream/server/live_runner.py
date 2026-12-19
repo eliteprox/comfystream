@@ -61,7 +61,7 @@ from comfystream.capabilities.fal_key import resolve_and_apply_fal_key
 from comfystream.capabilities.receipts import response_headers
 from comfystream.modalities import WorkflowModality
 from comfystream.pipeline import Pipeline
-from comfystream.realtime.gpu import pinned_gpu
+from comfystream.realtime.gpu import named_gpu, pinned_gpu
 from comfystream.realtime.spec import load_realtime_config
 from comfystream.realtime.supervisor import RealtimeSupervisor
 from comfystream.runner_contract import enabled as contract_enabled
@@ -939,6 +939,9 @@ def main() -> None:
         async def _release(event: Any) -> None:
             await _on_session_release(app, event)
 
+        # The workflow surface serves COMFYSTREAM_WORKFLOW_GPU, which in the
+        # combined role is not necessarily the first visible GPU; only fall
+        # back to CUDA_VISIBLE_DEVICES pinning when no GPU is named.
         app["registration"] = await register_runner(  # Livepeer: 1
             args.orchestrator,
             secret=args.orchSecret,
@@ -950,7 +953,7 @@ def main() -> None:
             currency="usd",
             unit="hour",
             metadata=workflow_envelope() if contract_enabled() else '{"modalities":"workflow-driven","surfaces":["analyze","start_stream","update_stream","ws_stream"]}',
-            gpu=pinned_gpu(),
+            gpu=named_gpu(workflow_gpu) if workflow_gpu else pinned_gpu(),
             on_session_release=_release,
         )
         log.info(

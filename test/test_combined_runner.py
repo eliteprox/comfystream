@@ -229,3 +229,23 @@ def test_capacity_group_skipped_without_contract(monkeypatch):
     monkeypatch.delenv("COMFYSTREAM_RUNTIME_IMAGE", raising=False)
     specs = [_spec("a", "GPU-a"), _spec("b", "GPU-b")]
     validate_capacity_group(specs, "")
+
+
+def test_named_gpu_describes_a_uuid_and_rejects_others(monkeypatch):
+    from comfystream.realtime import gpu as gpu_module
+
+    seen = []
+
+    def fake_describe(uuid):
+        seen.append(uuid)
+        return f"gpu:{uuid}"
+
+    monkeypatch.setattr(gpu_module, "describe", fake_describe)
+    # An explicit GPU UUID is described verbatim; anything else is ignored so
+    # the caller falls back to CUDA_VISIBLE_DEVICES pinning / auto-detect.
+    assert gpu_module.named_gpu("GPU-abc123") == "gpu:GPU-abc123"
+    assert seen == ["GPU-abc123"]
+    assert gpu_module.named_gpu("0") is None
+    assert gpu_module.named_gpu("") is None
+    assert gpu_module.named_gpu("   ") is None
+    assert seen == ["GPU-abc123"]
