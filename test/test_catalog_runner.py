@@ -48,7 +48,7 @@ def config():
     return {
         "image": "example/runner@sha256:" + "a" * 64,
         "capacity_group": "ada0",
-        "openapi_base_url": "https://docs.example/openapi/runners/comfystream",
+        "openapi_base_url": "https://openapi.edge.eliteencoder.net/runners/comfystream",
         "models": {
             name: {"app": "catalog-" + name, "runner_id": "ada-" + name, "price": "0.01"}
             for name in DEFAULT_CAPABILITIES
@@ -113,7 +113,7 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
                 "profile": "openai.images.v1",
                 "path": "/v1/images/generations",
                 "method": "POST",
-                "openapi_url": "https://docs.example/openapi/runners/comfystream/flux-image.json",
+                "openapi_url": "https://openapi.edge.eliteencoder.net/runners/comfystream/flux-image.json",
             }
         }
         raw = [r["metadata"] for r in registrations]

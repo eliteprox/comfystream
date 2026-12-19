@@ -99,7 +99,7 @@ def test_renderer_rejects_implicit_fal_advertising():
 
 def test_renderer_passes_the_openapi_base_url_to_the_catalog():
     value = inventory()
-    value["openapi_base_url"] = "https://docs.example/openapi/runners/comfystream"
+    value["openapi_base_url"] = "https://openapi.edge.eliteencoder.net/runners/comfystream"
     _, deployment = renderer.render(value)
     assert deployment["openapi_base_url"] == value["openapi_base_url"]
     value["openapi_base_url"] = "http://docs.example/openapi/"
