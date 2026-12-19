@@ -2,8 +2,6 @@ name: Test project
 
 on:
   pull_request:
-    branches:
-      - "main"
   push:
     branches:
       - "main"
@@ -76,7 +74,7 @@ jobs:
           pip install '.[dev]'
 
       - name: Run tests
-        run: pytest --cov --verbose --showlocals
+        run: pytest --confcutdir=test test --cov --verbose --showlocals
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
