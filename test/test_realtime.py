@@ -249,8 +249,8 @@ def test_spawn_uses_the_pipeline_interpreter(tmp_path):
     import venv
 
     env_dir = tmp_path / "env-group"
-    venv.create(env_dir, system_site_packages=True, with_pip=False, symlinks=True)
-    python = str(env_dir / "bin" / "python")
+    venv.create(env_dir, system_site_packages=True, with_pip=False, symlinks=os.name != "nt")
+    python = str(env_dir / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     path = _write(
         tmp_path,
         f"""

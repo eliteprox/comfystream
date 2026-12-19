@@ -110,6 +110,8 @@ def test_revision_tracks_behaviour_not_location(tmp_path):
         ("type: SHA256", "type: MD5", "SHA256"),
         ("https://example.com/w.bin", "http://example.com/w.bin", "https"),
         ("models/checkpoints/w.bin", "/abs/w.bin", "relative"),
+        ("models/checkpoints/w.bin", "C:/abs/w.bin", "relative"),
+        ("models/checkpoints/w.bin", r"..\outside.bin", "relative"),
         ("backend: comfy_workflow", "backend: ''", "backend is required"),
         ("env_group: group", "env_groups: group", "unknown keys"),
     ],

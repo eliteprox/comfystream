@@ -38,7 +38,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import yaml
@@ -245,7 +245,7 @@ def _parse_model(where: str, raw: Any) -> ModelEntry:
     )
     path = str(paths[0]["path"])
     _require(
-        not Path(path).is_absolute() and ".." not in Path(path).parts,
+        not PureWindowsPath(path).anchor and ".." not in PureWindowsPath(path).parts,
         where,
         "path must be relative to the ComfyUI workspace",
     )
@@ -275,7 +275,7 @@ def _parse_engine(where: str, raw: Any) -> EngineStep:
         "run must be a non-empty list of strings",
     )
     _require(
-        not Path(output).is_absolute(),
+        not PureWindowsPath(output).anchor and ".." not in PureWindowsPath(output).parts,
         f"{where} {name}",
         "output must be relative to the ComfyUI workspace",
     )
