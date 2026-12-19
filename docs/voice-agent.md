@@ -209,12 +209,27 @@ Discovery can carry the address of an app's OpenAPI document (`openapi_url`, liv
 v1.0.11 and later), and a client can use it to tell what a runner serves before paying for a
 call. The runner listens on loopback, so the address has to be a published copy:
 
-1. Tag the commit the image is built from: `git tag openapi-$(git rev-parse HEAD)`, and push the
-   tag. The `Publish OpenAPI documents` workflow makes a release of that name with one file for
-   each app: `voice-agent.openapi.json` and one for each catalog model. The published voice
-   document lists no voices, because they depend on the deployment; `GET /status` has them.
+1. Publish the documents of the commit the image is built from. The
+   [runner-openapi](https://github.com/eliteprox/runner-openapi) Hickory project serves them at
+   `https://openapi.edge.eliteencoder.net/runners/comfystream/REV/`, one folder per commit that
+   never changes once published: `voice-agent.openapi.json`, one file for each catalog model and
+   `manifest.json`. The voice document lists no voices, because they depend on the deployment;
+   `GET /status` has them. With `REV` the full pushed commit and runner-openapi checked out
+   beside this repository:
+
+   ```sh
+   out="../runner-openapi/runners/comfystream/$REV"
+   PYTHONPATH=src python -m comfystream.openapi "$out"
+   python scripts/release_manifest.py "$out" "$REV"
+   cd ../runner-openapi && git add runners && git commit -m "ComfyStream $REV documents" && git push
+   platformctl deploy --project openapi --env production --ref "$(git rev-parse HEAD)" --wait --json
+   ```
+
+   Check that `release show ID --project openapi --json` names that runner-openapi commit, then
+   `release approve ID --proof PROOF` with the proof it shows, and `release promote ID --wait`.
+   The files open without signing in.
 2. The voice compose file takes the address from `VOICE_REVISION`. Elsewhere set
-   `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
+   `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that folder, or
    `openapi_url` on a model in the catalog runner's deployment file, which
    [its deployment](deploy-catalog.md) does for you. The address must be https.
 3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one

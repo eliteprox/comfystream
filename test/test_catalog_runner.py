@@ -101,6 +101,16 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
             "comfystream.music.v1",
             "comfystream.meshes.v1",
         }
+        flux = next(
+            m for m in metadata if m["model"]["name"] == "black-forest-labs/FLUX.2-klein-4B"
+        )
+        assert flux["endpoints"] == {
+            "images": {
+                "profile": "openai.images.v1",
+                "path": "/v1/images/generations",
+                "method": "POST",
+            }
+        }
         raw = [r["metadata"] for r in registrations]
         assert all("inference_contract" not in item for item in metadata)
         assert all("stream_usage" not in item for item in raw)
@@ -113,6 +123,23 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
                     "requestBody"
                 ]["content"]
                 assert set(transcription) == {"application/json", "multipart/form-data"}
+            async with http.post(server.make_url("/catalog/flux-image")) as response:
+                assert response.status == 404
+                assert await response.json() == {
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": "Invalid URL (POST /); use POST /v1/images/generations",
+                        "param": None,
+                        "code": "unknown_url",
+                    }
+                }
+            async with http.get(
+                server.make_url("/catalog/flux-image/v1/images/generations")
+            ) as response:
+                assert response.status == 405
+                assert (
+                    "use POST /v1/images/generations" in (await response.json())["error"]["message"]
+                )
             model = client.catalog["flux-image"].document["model"]["source"]
             async with http.post(
                 server.make_url("/catalog/flux-image/v1/images/generations"),
