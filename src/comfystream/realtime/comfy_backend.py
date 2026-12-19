@@ -90,6 +90,10 @@ class ComfyWorkflowBackend:
         self.blacklist_custom_nodes = list(
             options.get("blacklist_custom_nodes", ["ComfyUI-Manager"])
         )
+        # Frames pushed through the graph outside any session, at load and after each
+        # session. 0 means one frame per denoising step in t_index_list (at least one),
+        # which also replaces every frame StreamDiffusion keeps from the last stream.
+        self.warmup_frames = int(options.get("warmup_frames", 0))
         self.batch = 1
         self.workflow: dict[str, Any] = {}
         self.workflow_sha256 = ""
@@ -235,16 +239,27 @@ class ComfyWorkflowBackend:
         )
         self.applied = self._render_workflow()
         await self.pipeline.apply_prompts([self.applied], skip_warmup=True)
-        frame = av.VideoFrame.from_ndarray(
-            np.zeros((self.height, self.width, 3), dtype=np.uint8), format="rgb24"
-        )
-        frame.pts = 0
-        frame.time_base = Fraction(1, 30)
-        await asyncio.wait_for(self.process([frame]), timeout=FIRST_FRAME_TIMEOUT_S)
+        # The first frame loads the models, builds missing TensorRT engines and runs
+        # the sampler's own warmup, so a session never pays for it.
+        await asyncio.wait_for(self.warm(), timeout=FIRST_FRAME_TIMEOUT_S)
         self._require_workflow_active()
-        # The warmup frame is done. Stop the runner so it does not sit in LoadTensor
-        # between sessions. Weights and engines stay loaded; cold unload is separate.
+        # Warmup is done. Stop the runner so it does not sit in LoadTensor between
+        # sessions. Weights and engines stay loaded; cold unload is separate.
         await self.idle()
+
+    def _warm_frame_count(self) -> int:
+        if self.warmup_frames > 0:
+            return self.warmup_frames
+        return max(1, len(self.params.get("t_index_list") or []))
+
+    async def warm(self) -> None:
+        """Run black frames through the loaded graph, outside any session."""
+        black = np.zeros((self.height, self.width, 3), dtype=np.uint8)
+        for index in range(self._warm_frame_count()):
+            frame = av.VideoFrame.from_ndarray(black, format="rgb24")
+            frame.pts = index
+            frame.time_base = Fraction(1, 30)
+            await self.process([frame])
 
     def _require_workflow_active(self) -> None:
         """Fail the load when ComfyStream fell back to its passthrough workflow."""
@@ -272,14 +287,21 @@ class ComfyWorkflowBackend:
         self.params = dict(self._defaults)
 
     async def scrub(self, session_id: str = "") -> None:
-        """Put the workflow prompt back to the file default. Models stay loaded."""
+        """Put the workflow prompt back to the file default. Models stay loaded.
+
+        Black frames then replace what the node cache and the sampler still hold
+        from the customer's stream, and keep the pipeline warm for the next one.
+        """
         self.reset()
         await self.apply(self.defaults(), session_id)
         try:
             from nodes.tensor_utils.flux_klein_stream import reset_session
         except ImportError:
-            return
-        reset_session()
+            pass
+        else:
+            reset_session()
+        if self.pipeline is not None:
+            await self.warm()
 
     async def close(self) -> None:
         """Join the nested executor before the supervisor reuses this GPU."""
@@ -303,9 +325,13 @@ class ComfyWorkflowBackend:
             return
         # apply_prompts swaps the stored workflow without executing it. update_prompts
         # validates by running the graph, which blocks here waiting for an input frame.
-        # The swap cancels in-flight execution, so it must land between frames.
+        # The swap waits for the running prompt, so it must land between frames.
+        # Keep the node cache: only nodes whose inputs changed run again, so a new
+        # prompt does not reload models or rebuild engines.
         async with self._frame_lock:
-            await self.pipeline.apply_prompts([rendered], skip_warmup=True)
+            await self.pipeline.apply_prompts(
+                [rendered], skip_warmup=True, clear_node_cache=False
+            )
         self.applied = rendered
 
     def describe(self) -> dict[str, Any]:

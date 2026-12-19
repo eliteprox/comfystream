@@ -16,11 +16,22 @@ from comfystream.utils import convert_prompt, get_default_workflow
 
 logger = logging.getLogger(__name__)
 
+# How long a stop waits for the running workflow before killing its worker.
+# LoadTensor gives up on input after about a second; a model warmup can run longer.
+EXECUTION_DRAIN_TIMEOUT_S = 60.0
+
 
 def _init_workflow_worker(channels) -> None:
     # Importing this module in the worker loads comfystream.exceptions, which
     # makes the input-timeout error picklable before any workflow can raise it.
     bind_worker_channels(channels)
+
+
+def _consume_result(future: asyncio.Future) -> None:
+    # The runner may have stopped waiting; read the outcome so asyncio does not
+    # report it as never retrieved.
+    if not future.cancelled():
+        future.exception()
 
 
 class ComfyStreamClient:
@@ -44,6 +55,10 @@ class ComfyStreamClient:
         self._run_enabled_event = asyncio.Event()
         self._input_waiting = asyncio.Event()
         self._runner_task = None
+        # The prompt running in the worker process. Cancelling it makes the pebble
+        # pool kill and respawn the worker, which drops every loaded model and the
+        # node cache, so stops let it finish instead.
+        self._execution: asyncio.Future | None = None
 
     async def set_prompts(self, prompts: List[PromptDictInput]):
         """Set new prompts, replacing any existing ones.
@@ -106,7 +121,7 @@ class ComfyStreamClient:
                     if self._shutdown_event.is_set() or not self._run_enabled_event.is_set():
                         break
                     try:
-                        await self.comfy_client.queue_prompt(prompt)
+                        await self._execute(prompt)
                     except asyncio.CancelledError:
                         raise
                     except ComfyStreamInputTimeoutError:
@@ -127,6 +142,27 @@ class ComfyStreamClient:
                         break
         except asyncio.CancelledError:
             pass
+
+    async def _execute(self, prompt) -> None:
+        execution = asyncio.ensure_future(self.comfy_client.queue_prompt(prompt))
+        execution.add_done_callback(_consume_result)
+        self._execution = execution
+        # A cancelled runner stops waiting here; the worker finishes the prompt.
+        await asyncio.shield(execution)
+
+    async def wait_for_execution(self, timeout: float = EXECUTION_DRAIN_TIMEOUT_S) -> None:
+        """Wait for the prompt running in the worker, killing the worker only on timeout."""
+        execution = self._execution
+        if execution is None or execution.done():
+            return
+        done, _ = await asyncio.wait({execution}, timeout=timeout)
+        if not done:
+            logger.warning(
+                "Workflow still running after %.0fs; stopping its worker process", timeout
+            )
+            execution.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await execution
 
     async def cleanup(self):
         if self._closed:
@@ -182,10 +218,13 @@ class ComfyStreamClient:
         else:
             logger.debug("Prompts stopped (tasks cancelled)")
 
-    async def cleanup_queues(self):
+    async def cleanup_queues(self, *, clear_node_cache: bool = True):
         # Clear prompt/node caches in the process that owns them, keeping model
         # weights reusable without retaining a previous customer's frame history.
-        await self.comfy_client.clear_cache(unload_models=False)
+        # Without clear_node_cache, loader outputs (models, engines) stay cached and
+        # only nodes whose inputs changed run again.
+        if clear_node_cache:
+            await self.comfy_client.clear_cache(unload_models=False)
         self.comfy_client.history.clear()
         await asyncio.get_running_loop().run_in_executor(self._process_executor, scrub_worker)
         while not self.channels.image_inputs.empty():
@@ -204,13 +243,14 @@ class ComfyStreamClient:
             await self.channels.text_outputs.get()
 
     async def stop_prompts_immediately(self):
-        """Cancel the runner task to immediately stop any in-flight prompt execution."""
+        """Stop scheduling prompts and wait for the one in the worker to finish."""
         self._run_enabled_event.clear()
         if self._runner_task:
             self._runner_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._runner_task
             self._runner_task = None
+        await self.wait_for_execution()
 
     async def _fallback_to_passthrough(self):
         """Switch to default passthrough workflow when an error occurs."""

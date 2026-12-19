@@ -427,6 +427,7 @@ class Pipeline:
         skip_warmup: bool = False,
         warm_video: Optional[bool] = None,
         warm_audio: Optional[bool] = None,
+        clear_node_cache: bool = True,
     ) -> WorkflowModality:
         """Atomically replace prompts while coordinating runner, queues, and state.
 
@@ -440,6 +441,8 @@ class Pipeline:
             skip_warmup: If True, skip automatic warmup after applying prompts.
             warm_video: Optional override for video warmup (None = auto-detect).
             warm_audio: Optional override for audio warmup (None = auto-detect).
+            clear_node_cache: If False, keep ComfyUI's node output cache so nodes
+                whose inputs did not change (model loaders) are not run again.
 
         Returns:
             WorkflowModality describing I/O capabilities detected from the new prompts.
@@ -461,7 +464,7 @@ class Pipeline:
                     await self.stop_prompts_immediately()
 
                 await self._clear_pipeline_queues()
-                await self.client.cleanup_queues()
+                await self.client.cleanup_queues(clear_node_cache=clear_node_cache)
 
                 await self.set_prompts(prompt_list, skip_warmup=True)
 
