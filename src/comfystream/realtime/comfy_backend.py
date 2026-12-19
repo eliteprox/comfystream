@@ -9,15 +9,17 @@ import json
 from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import TYPE_CHECKING, Any, Mapping, cast
 
 import av
 import numpy as np
 import torch
 
-from comfystream.pipeline import Pipeline
 from comfystream.realtime.params import ParamError, schema_for, spec_params
 from comfystream.realtime.spec import RealtimePipelineSpec
+
+if TYPE_CHECKING:
+    from comfystream.pipeline import Pipeline
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 PROMPT_PARAMS = ("prompt", "negative_prompt")
@@ -222,6 +224,8 @@ class ComfyWorkflowBackend:
 
     async def load(self) -> None:
         self._load_workflow()
+        from comfystream.pipeline import Pipeline
+
         self.pipeline = Pipeline(
             width=self.width,
             height=self.height,
