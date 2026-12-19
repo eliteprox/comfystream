@@ -3,7 +3,9 @@ import asyncio
 
 import numpy as np
 
-from .engines import resample_to_output
+from .engines import KOKORO_VOICES, resample_to_output
+
+SPEAKER = "serena"
 
 
 class QwenSpeech:
@@ -23,12 +25,13 @@ class QwenSpeech:
         )
 
     def voices(self):
-        return ["alloy", "serena"]
+        # One speaker. It answers to OpenAI's voice names so that a client's default works.
+        return sorted({*KOKORO_VOICES, SPEAKER})
 
     def resolve_voice(self, voice):
         if voice.lower() not in self.voices():
             raise ValueError(f"Unsupported voice: {voice}")
-        return "serena"
+        return SPEAKER
 
     async def synthesize(self, text, voice, speed=1.0):
         speaker = self.resolve_voice(voice)

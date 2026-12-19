@@ -49,7 +49,8 @@ group. All requests use the embedded client's core process executor and shared
 capacity file. The gateway continues to dispatch through Builder Engine/orchestrators.
 
 The deployment file contains `image` (an immutable image digest), `capacity_group`
-and `models` (capability ID to `app`, `runner_id`, and positive USD `price`). Prices
+and `models` (capability ID to `app`, `runner_id`, positive USD `price`, and optionally
+`openapi_url`, the published address of the model's document). Prices
 are fixed per request; the current operator-approved price is USD 0.02 per model.
 Startup validates every installed workflow before registering; partial registration
 failure unregisters previous entries. Shutdown unregisters every entry and joins
@@ -62,7 +63,10 @@ are supplied only through `LIVEPEER_ORCH_SECRET`. Other required environment val
 are `LIVEPEER_ORCH_URL`, `COMFYUI_CWD` and `COMFYSTREAM_CAPACITY_FILE`.
 
 Each registration URL ends in `/catalog/{capability}`; the orchestrator appends the
-standard operation path. `/openapi.json` documents these routes. Image output uses
+standard operation path. `/catalog/{capability}/openapi.json` describes one application,
+with paths relative to it, and `/openapi.json` describes them all as this process serves
+them. [Published copies](voice-agent.md#advertise-the-openapi-document) exist because callers
+on the network can reach neither. Image output uses
 OpenAI base64 response shapes, transcription accepts multipart `file`, and extension
 routes return typed base64 media. Image inputs accept inline data URLs or multipart
 uploads. Filesystem paths and remote URLs are refused. Request files and workflow

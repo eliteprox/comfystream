@@ -31,10 +31,23 @@ class TurnDetection:
     silence_duration_ms: int = 500
     create_response: bool = True
     interrupt_response: bool = True
+    # Set for ``semantic_vad``, which is served as a silence that suits the eagerness.
+    eagerness: str | None = None
+
+    @property
+    def type(self) -> str:
+        return "server_vad" if self.eagerness is None else "semantic_vad"
 
     def to_json(self) -> dict:
+        if self.eagerness is not None:
+            return {
+                "type": self.type,
+                "eagerness": self.eagerness,
+                "create_response": self.create_response,
+                "interrupt_response": self.interrupt_response,
+            }
         return {
-            "type": "server_vad",
+            "type": self.type,
             "threshold": self.threshold,
             "prefix_padding_ms": self.prefix_padding_ms,
             "silence_duration_ms": self.silence_duration_ms,

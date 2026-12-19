@@ -1,7 +1,7 @@
 """Audio plumbing for both transports.
 
 WebRTC: inbound frame resampling and the paced outbound speech track.
-WebSocket: base64 PCM16 codecs, a streaming resampler, and a playback clock that
+WebSocket: base64 PCM16 and G.711 codecs, a streaming resampler, and a playback clock that
 estimates what the caller is still playing (the caller owns playback there).
 """
 
@@ -23,9 +23,7 @@ from comfystream.voice.engines import OUTPUT_RATE, STT_RATE
 FRAME_SAMPLES = OUTPUT_RATE // 50  # 20 ms
 FRAME_S = FRAME_SAMPLES / OUTPUT_RATE
 TIME_BASE = Fraction(1, OUTPUT_RATE)
-# OpenAI Realtime "pcm16" on the WebSocket transport: 24 kHz mono, little-endian.
-WIRE_RATE = 24000
-DELTA_SAMPLES = WIRE_RATE // 5  # 200 ms of audio per response.audio.delta
+DELTAS_PER_S = 5  # 200 ms of audio per response.output_audio.delta
 
 
 class AudioOutput(Protocol):
@@ -44,21 +42,58 @@ class AudioOutput(Protocol):
     def stop(self) -> None: ...
 
 
-def decode_pcm16(audio: Any) -> np.ndarray:
-    """Base64 little-endian PCM16 -> int16 samples. Raises ValueError."""
+def _mulaw_levels() -> np.ndarray:
+    code = ~np.arange(256, dtype=np.int32) & 0xFF
+    magnitude = ((((code & 0x0F) << 3) + 0x84) << ((code & 0x70) >> 4)) - 0x84
+    return np.where(code & 0x80, -magnitude, magnitude).astype(np.int16)
+
+
+def _alaw_levels() -> np.ndarray:
+    code = np.arange(256, dtype=np.int32) ^ 0x55
+    segment = (code & 0x70) >> 4
+    step = (code & 0x0F) << 4
+    magnitude = np.where(segment == 0, step + 8, (step + 0x108) << np.maximum(segment - 1, 0))
+    return np.where(code & 0x80, magnitude, -magnitude).astype(np.int16)
+
+
+class _G711:
+    """One G.711 law: a byte names one of 256 levels, and a sample takes the nearest."""
+
+    def __init__(self, levels: np.ndarray) -> None:
+        self._levels = levels
+        self._codes = np.argsort(levels, kind="stable").astype(np.uint8)
+        ordered = levels[self._codes].astype(np.int32)
+        self._edges = (ordered[:-1] + ordered[1:]) / 2
+
+    def decode(self, data: bytes) -> np.ndarray:
+        return self._levels[np.frombuffer(data, dtype=np.uint8)]
+
+    def encode(self, samples: np.ndarray) -> bytes:
+        return self._codes[np.searchsorted(self._edges, samples, side="right")].tobytes()
+
+
+_G711_LAWS = {"audio/pcmu": _G711(_mulaw_levels()), "audio/pcma": _G711(_alaw_levels())}
+
+
+def decode_audio(audio: Any, audio_format: str = "audio/pcm") -> np.ndarray:
+    """Base64 in a wire format -> int16 samples at that format's rate. Raises ValueError."""
     if not isinstance(audio, str) or not audio:
         raise ValueError("audio must be a non-empty base64 string")
     try:
         data = base64.b64decode(audio, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ValueError("audio is not valid base64") from exc
+    if audio_format in _G711_LAWS:
+        return _G711_LAWS[audio_format].decode(data)
     if len(data) % 2:
-        raise ValueError("pcm16 audio must have an even number of bytes")
+        raise ValueError("PCM16 audio must have an even number of bytes")
     return np.frombuffer(data, dtype="<i2").astype(np.int16)
 
 
-def encode_pcm16(samples: np.ndarray) -> str:
-    return base64.b64encode(samples.astype("<i2", copy=False).tobytes()).decode("ascii")
+def encode_audio(samples: np.ndarray, audio_format: str = "audio/pcm") -> str:
+    law = _G711_LAWS.get(audio_format)
+    data = law.encode(samples) if law else samples.astype("<i2", copy=False).tobytes()
+    return base64.b64encode(data).decode("ascii")
 
 
 class PcmResampler:

@@ -1,11 +1,12 @@
 # Realtime voice agent runner (`live/voice-agent`)
 
 `comfystream.server.voice_runner` serves a speech-in, speech-out assistant
-using the **OpenAI Realtime protocol over WebRTC or WebSocket**. A client
-written for that API (for example
-[gbaeke/realtime-webrtc](https://github.com/gbaeke/realtime-webrtc)) works once
-it points at a reserved Livepeer session URL instead of api.openai.com. The
-browser UI lives in a separate repo, `comfystream-voice-ui`.
+using the [OpenAI Realtime API](https://developers.openai.com/api/docs/guides/realtime)
+over WebRTC or WebSocket. A client written for that API works once it points at
+a reserved Livepeer session URL instead of api.openai.com. The
+[differences](#differences-from-openai) are listed below. Clients of OpenAI's
+[retired beta](#the-retired-beta) keep working too. The browser UI lives in a
+separate repo, `comfystream-voice-ui`.
 
 Use WebRTC for browsers: they get echo cancellation, a jitter buffer and Opus
 over UDP. Use WebSocket for server callers (agent frameworks, telephony
@@ -25,11 +26,13 @@ assistant item ◀─ OpenAI-compatible chat (streamed, tools) ─▶ sentence c
 
 | Route | Purpose |
 | --- | --- |
-| `POST /session` | Mint a single-use `client_secret` (60 s TTL) for the caller's `Livepeer-Session-Id`. The body is any `session.update` field (`voice`, `instructions`, `tools`, `turn_detection`, ...). The response has the OpenAI `realtime.session` shape plus `ice_servers`. |
-| `POST /realtime` | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <client_secret>`, or `?client_secret=<client_secret>` through a proxy that drops `Authorization` (livepeer-builder's session proxy does). Takes the offer SDP and answers `201` with the answer SDP. |
-| `GET /realtime` | WebSocket upgrade. `Authorization: Bearer <client_secret>`, or the subprotocol `openai-insecure-api-key.<client_secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade. |
+| `POST /realtime/client_secrets` | Mint a single-use secret (60 s TTL) for the caller's `Livepeer-Session-Id`. The body is OpenAI's: `{"session": {...}, "expires_after": {"seconds": ...}}`, both optional, with any `session.update` field in `session`. The response is `{value, expires_at, session, ice_servers}`. `expires_after` can shorten the TTL, not lengthen it, because a secret holds a call's slot. |
+| `POST /session` | The same for a client of the [retired beta](#the-retired-beta). |
+| `POST /realtime` | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <secret>`, or `?client_secret=<secret>` through a proxy that drops `Authorization` (livepeer-builder's session proxy does). Takes the offer SDP and answers `201` with the answer SDP. |
+| `GET /realtime` | WebSocket upgrade. `Authorization: Bearer <secret>`, or the subprotocol `openai-insecure-api-key.<secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade. |
 | `DELETE /realtime/{session}` | Hang up either kind of call. |
 | `GET /status`, `GET /healthz` | Engines, voices, capacity, `transports`, per-session stats (including each call's `transport`). `GET /healthz` is the keepalive path. |
+| `GET /openapi.json` | The OpenAPI 3.1 document for these routes and every event, with this runner's voices. |
 
 The client secret is single-use (spent even by a failed attempt), lasts
 `--secret-ttl` seconds, and is bound to the minting `Livepeer-Session-Id`. The
@@ -63,7 +66,7 @@ such as a WebSocket, counts for as long as it stays open.
 
 - **WebSocket call:** the call is one open request, so it holds the session by
   itself. Nothing else is needed.
-- **WebRTC call:** the session carries only `POST /session` and the SDP
+- **WebRTC call:** the session carries only the secret's request and the SDP
   exchange. Audio and events then flow directly between the client and the
   runner, so whoever reserved the session sends a request through it more often
   than every 30 s, for as long as the call should last:
@@ -92,39 +95,23 @@ session for 80 s.
 
 ## Events
 
-The client sends:
-- `session.update`
-- `input_audio_buffer.append` (WebSocket only), `.commit` and `.clear`
-- `output_audio_buffer.clear` (WebRTC only)
-- `conversation.item.create`, `.delete`, `.retrieve` and `.truncate`
-- `response.create` (accepts per-response overrides) and `response.cancel`
-
-The server sends:
-- `session.created` and `.updated`
-- `input_audio_buffer.speech_started`, `.speech_stopped` and `.committed`
-- `conversation.item.created` and `.deleted`
-- `conversation.item.input_audio_transcription.completed` and `.failed`
-- `response.created`
-- `response.output_item.added` and `.done`
-- `response.content_part.added` and `.done`
-- `response.audio_transcript.delta` and `.done`
-- `response.text.delta` and `.done`
-- `response.audio.delta` (WebSocket only) and `response.audio.done`
-- `response.function_call_arguments.done`
-- `response.done`
-- `conversation.item.truncated`
-- `output_audio_buffer.started`, `.stopped` and `.cleared` (WebRTC only)
-- `error`
+Every event and its fields are in the runner's OpenAPI document, as
+`ClientEvent` (what the client sends) and `ServerEvent` (what the runner sends).
+Read it at `GET /openapi.json`, or in the `CLIENT_EVENTS` and `SERVER_EVENTS`
+tables of `src/comfystream/openapi/voice.py`. The document also gives the limits
+on session settings. It and the runner both take them from
+`src/comfystream/voice/protocol.py`.
 
 How audio moves depends on the transport:
 
 | | WebRTC | WebSocket |
 | --- | --- | --- |
-| Mic in | Media track, any rate | `input_audio_buffer.append`: base64 PCM16, 24 kHz mono, little-endian. At most 4 MiB per frame |
-| Speech out | Media track, 48 kHz, paced in real time | `response.audio.delta`: base64 PCM16, 24 kHz, about 200 ms each, sent as fast as TTS makes it |
+| Mic in | Media track, any rate | `input_audio_buffer.append`: base64 audio in the session's input format. At most 16 MiB per frame |
+| Speech out | Media track, 48 kHz, paced in real time | `response.output_audio.delta`: base64 audio in the session's output format, about 200 ms each, sent as fast as TTS makes it |
 | Barge-in | The runner flushes queued speech and sends `output_audio_buffer.cleared` | The runner cancels the response; the caller stops its own playback and sends `conversation.item.truncate` |
 
-Only `pcm16` is accepted for `input_audio_format` and `output_audio_format`.
+The formats are `audio/pcm` (PCM16, 24 kHz, little-endian; the default),
+`audio/pcmu` and `audio/pcma` (G.711, 8 kHz), all mono.
 
 `conversation.item.truncate {item_id, content_index: 0, audio_end_ms}` cuts an
 assistant item's transcript back to the audio the caller heard, so the model's
@@ -134,16 +121,64 @@ word-boundary prefix of the one playing at `audio_end_ms` (proportional to its
 characters). Text the LLM streamed ahead of TTS is dropped. `audio_end_ms` up
 to 200 ms past the audio sent counts as the end; further past is an error.
 
-On a cancel (barge-in, `response.cancel`, or a superseding `response.create`), a
-sentence that finishes synthesizing afterwards is dropped, never queued or sent.
+On a cancel (barge-in or `response.cancel`), a sentence that finishes
+synthesizing afterwards is dropped, never queued or sent. The reply still sends
+the `.done` events of what it had opened, then `response.done` with the status
+`cancelled`.
+
+The conversation has one reply in progress at a time: a second `response.create`
+is refused with `conversation_already_has_active_response`. Replies with
+`conversation: "none"` run beside it, up to four at once, and leave the
+conversation as it was. `input` gives a reply its own context.
+
+A reply waits for the transcripts of the messages it reads. So a push-to-talk
+client can send `input_audio_buffer.commit` and `response.create` together, and
+a whole recording can be sent as `input_audio` content in
+`conversation.item.create`.
 
 Tools run on the client, as in the OpenAI API. Function calls come back as
 `function_call` items in `response.done`. The client answers with
 `conversation.item.create {type: "function_call_output"}` and then
 `response.create`.
 
-`turn_detection` accepts `server_vad` (energy-based, and `threshold` maps
-0..1 onto -60..-10 dBFS) or `null` for manual commits.
+`turn_detection` is `server_vad` (energy-based; `threshold` maps 0..1 onto -60..-10
+dBFS), `semantic_vad`, or `null`. With `null` the client ends each turn with
+`input_audio_buffer.commit` and asks for the reply with `response.create`.
+
+### Differences from OpenAI
+
+`test/test_voice_openai_sdk.py` holds the guide's conversation with OpenAI's own
+Python client, and checks every event against that client's types.
+
+| Setting or event | Here |
+| --- | --- |
+| `semantic_vad` | Turns still end on silence, not on meaning. `eagerness` picks how long: `high` 400 ms, `medium` and `auto` 800 ms, `low` 1,200 ms |
+| `model` | Accepted and ignored. The runner serves one model, and `session.model` names it |
+| `noise_reduction`, `tracing`, `truncation`, `reasoning`, `parallel_tool_calls`, `transcription.model` and `.prompt` | Accepted, without effect. `session.updated` reports what is in force |
+| `transcription: null` | Speech is still transcribed, because the language model reads the text. Transcription events are always sent |
+| `prompt`, `include` (log probabilities), `idle_timeout_ms`, MCP tools, `input_image` | Refused with an `error` that names the field |
+| Unknown settings, including the beta's flat names | Refused with `unknown_parameter` |
+| `session.type: "transcription"` | Refused. This runner only holds conversations |
+| `conversation.item.retrieve` | Returns the transcript, not the audio |
+| `rate_limits.updated` | Never sent: there are no rate limits |
+| `temperature` | Still a setting, as in the beta |
+| `voice` | Can change at any time |
+
+### The retired beta
+
+OpenAI's beta had flat settings (`voice`, `modalities`, `input_audio_format`)
+and other event names (`response.audio.delta`, `conversation.item.created`). A
+call set up with `POST /session` speaks it, on either transport, so existing
+clients need no change. Its response is the flat `realtime.session` with
+`client_secret {value, expires_at}` and `ice_servers`. Three behaviors stay with it:
+
+- a manual `input_audio_buffer.commit` is answered without `response.create`;
+- `response.create` replaces a reply in progress;
+- a reply cut short sends only `response.done`.
+
+`src/comfystream/voice/beta.py` holds every beta name and translates at the
+edge. The conversation itself only knows the current API. New clients use
+`POST /realtime/client_secrets`.
 
 ## Engines
 
@@ -151,7 +186,7 @@ Tools run on the client, as in the OpenAI API. Function calls come back as
 | --- | --- | --- |
 | STT | faster-whisper `large-v3-turbo`, CUDA fp16 | `--stt-model`, `--stt-device`, `--stt-compute-type` |
 | LLM | any OpenAI-compatible `/v1/chat/completions` (streamed, tools) | `--llm-url`, `--llm-model` (required), `VOICE_LLM_API_KEY` |
-| TTS | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly | `--tts-model`, `--tts-voices`, `--voice` |
+| TTS | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly. `VOICE_QWEN_TTS_PATH` uses Qwen3 instead, whose one speaker answers to every OpenAI name | `--tts-model`, `--tts-voices`, `--voice` |
 
 Tool calling needs a model and server that support it. For example, vLLM with
 Qwen2.5 needs `--enable-auto-tool-choice --tool-call-parser hermes`.
@@ -170,6 +205,24 @@ docker compose -f docker-compose.live-runner.yml build
 LIVEPEER_ORCH_SECRET=... \
   docker compose -f docker-compose.voice-runner.yml up -d --build
 ```
+
+## Advertise the OpenAPI document
+
+Discovery can carry the address of an app's OpenAPI document (`openapi_url`, livepeer/node
+v1.0.11 and later), and a client can use it to tell what a runner serves before paying for a
+call. The runner listens on loopback, so the address has to be a published copy:
+
+1. Tag the commit the image is built from: `git tag openapi-$(git rev-parse HEAD)`, and push the
+   tag. The `Publish OpenAPI documents` workflow makes a release of that name with one file for
+   each app: `voice-agent.openapi.json` and one for each catalog model. The published voice
+   document lists no voices, because they depend on the deployment; `GET /status` has them.
+2. Set `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
+   `openapi_url` on a model in the [catalog deployment](capability-platform.md). The address must
+   be https.
+3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
+   stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
+
+`python -m comfystream.openapi OUT` writes the same files locally.
 
 ## The shared LLM
 
@@ -194,7 +247,7 @@ and restart `voice-llm-ready` and `voice-llm-register`.
 
 ## Network
 
-The orchestrator proxies HTTP: `/session`, the WebRTC SDP exchange, and the
+The orchestrator proxies HTTP: the secret's request, the WebRTC SDP exchange, and the
 WebSocket upgrade. A WebSocket call stays on that path end to end. Tested on a
 paid session's `app_url` on December 8, 2026: a spoken question sent as
 `input_audio_buffer.append` was transcribed, answered through a client tool
@@ -203,16 +256,25 @@ goes directly between the client and the runner host, so the host must accept
 inbound UDP from clients. Behind NAT or a strict firewall,
 add a TURN server, either as JSON in `--ice-servers` / `VOICE_ICE_SERVERS`
 (`[{"urls":"turn:turn.example:3478","username":"u","credential":"c"}]`) or as
-comma-separated URLs. The runner returns the same list to clients in the
-`/session` response.
+comma-separated URLs. The runner returns the same list to clients with the
+secret.
 
 ## Tests
 
-- `test/test_voice_agent.py`: VAD, session validation, chat mapping, voice
-  turns, the tool round trip, barge-in, manual commit, failures, and the
-  WebSocket audio path (appends, deltas, truncate, the playback clock).
+- `test/test_voice_agent.py`: VAD, session and reply settings, chat mapping,
+  voice turns, the tool round trip, barge-in, manual commit, replies outside the
+  conversation, whole recordings, failures, and the WebSocket audio path
+  (appends, deltas, G.711, truncate, the playback clock).
+- `test/test_voice_openai_sdk.py`: OpenAI's own client against the runner.
+- `test/test_voice_beta.py`: the retired beta's settings, events and turn-taking.
 - `test/test_voice_runner.py`: session minting and auth, a real aiortc peer
   doing a full voice turn with a tool call over WebRTC, and the same turn over a
   WebSocket, plus upgrade auth and hangup. A WebRTC call with no deadline that
   ends on hangup, orchestrator release or peer close; the paid-session stop and
   its origin check; and the SDK's stop call against a local route.
+- `test/test_voice_openapi.py`: the OpenAPI document against the runner. Its
+  operations are the app's routes, its events are the ones the agent handles and
+  sends, real events and HTTP answers match their schemas with no extra fields,
+  and the runner accepts the session settings it allows and refuses those
+  outside its limits. Adding a route, an event or a field without documenting it
+  fails here.
