@@ -1,6 +1,6 @@
 # ComfyStream developer release
 
-Proposed owner is the tech lead. Approval, schedule, hosting and desktop repository are unconfirmed.
+Proposed owner is the tech lead. Approval, schedule, and hosting are unconfirmed.
 
 ## Scope and sequence
 
@@ -15,7 +15,7 @@ Snapshot of eliteprox/comfystream from main d4b997e through runner-deploy b372d0
 | R5 | #43 and #48 → #49 | A5. Run test_catalog_deployment and test_voice_deployment. Validate all generated documents with the OpenAPI workflow. Check each advertised URL against the exact release digest. |
 | R6 | #49 → codex/developer-hub | A6. Run the browser check below. Verify graph links on staging, then serve website/ over HTTPS. |
 | R7 | After R3, parallel with R4 | A7. Review scope-batch audio-only and workspace changes first. Extract reusable input handling to Stream Pack with fixtures, publish a revision, then refresh runtime pins, locks and affected manifests together. Require parity with existing graphs. |
-| R8 | After R5 and gateway support | A8. Desktop contract and paid canary below. |
+| R8 | After R5 and gateway support | A8. [Desktop node](https://github.com/eliteprox/livepeer-ai-nodes/pull/4) and paid canary below. |
 
 Use merge commits to retain ancestry. Retarget each child to main after its parent merges and before deleting the base. #49 already includes #43 via 1d068f1. Check the effective diff again after both parents land. #40 brings 53 commits across 75 files. Review build and dependency changes separately before marking ready.
 
@@ -41,6 +41,14 @@ Run from repository root with Chrome installed.
 
     uv run --no-project --with playwright --with pyyaml python scripts/check_developer_hub.py
 
-Serve website/ alone. Keep schema JSON byte-identical to the [release](https://github.com/eliteprox/comfystream/releases/tag/openapi-b372d09b51d3ee19cac45a021eac40464fe0dcfc). Refresh routes.js from document paths when updating the release and rerun the browser check.
+Serve website/ alone. Run `python scripts/build_workflow_bundles.py` with PyYAML installed after changing pipeline inputs. Keep schema JSON byte-identical to the [release](https://github.com/eliteprox/comfystream/releases/tag/openapi-b372d09b51d3ee19cac45a021eac40464fe0dcfc). Refresh routes.js from document paths when updating the release and rerun the browser check.
 
 Snapshot evidence includes a clean git merge-tree of main with runner-deploy, six matching release SHA-256 digests and Chrome checks at 390 and 1440 pixels. Runtime, paid canary and deployment checks above remain pending. Close each task only after its acceptance evidence is linked from the review.
+
+## Draft review updates
+
+The CSV records the initial review tips before CI and host cleanup. Draft #51 subsequently added a combined runner based on #49. Review its dual-GPU registration and isolation independently of the website. Keep the catalog, live and combined deployments mutually exclusive on a shared registration.
+
+For R7, scope-batch adds fa950a6 on top of scope. The eight changed files include a separate job handler and changes to the client, pipeline and server manager. Test audio-only input without a video producer, invalid workspace paths, simultaneous stream and batch requests, cancellation and cleanup. Compare against the current supervisor before extracting reusable logic. Keep the integrated ComfyUI pin instead of importing the older upgrade in cd34b3d.
+
+The [Stream Pack fork](https://github.com/eliteprox/ComfyUI-Stream-Pack/pull/1) and [desktop foundation](https://github.com/eliteprox/livepeer-ai-nodes/pull/3) are separate reviews. Change runtime and snapshot pins together only after the fork lands. The [gateway proposal](https://github.com/NE-Build-Track/inference-gateway/issues/40) tracks discovery and media forwarding. This preview retains the published release routes until a replacement tag is verified.

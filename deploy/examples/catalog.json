@@ -1,0 +1,30 @@
+{
+  "capacity_group": "example-gpu",
+  "models": {
+    "flux-image": {
+      "app": "example-flux-image",
+      "runner_id": "example-gpu-flux-image",
+      "price": "0.01"
+    },
+    "birefnet": {
+      "app": "example-birefnet",
+      "runner_id": "example-gpu-birefnet",
+      "price": "0.01"
+    },
+    "whisper": {
+      "app": "example-whisper",
+      "runner_id": "example-gpu-whisper",
+      "price": "0.01"
+    },
+    "ace-music": {
+      "app": "example-ace-music",
+      "runner_id": "example-gpu-ace-music",
+      "price": "0.01"
+    },
+    "triposr": {
+      "app": "example-triposr",
+      "runner_id": "example-gpu-triposr",
+      "price": "0.01"
+    }
+  }
+}

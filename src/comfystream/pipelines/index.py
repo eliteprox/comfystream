@@ -35,7 +35,7 @@ def entries(roots: list[Path], relative_to: Path) -> list[dict[str, Any]]:
                     "id": manifest.id,
                     "kind": manifest.kind,
                     "description": manifest.description,
-                    "path": str(path.parent.resolve().relative_to(relative_to.resolve())),
+                    "path": path.parent.resolve().relative_to(relative_to.resolve()).as_posix(),
                     "revision": manifest.revision(),
                     "backend": realtime.get("backend", ""),
                     "model": realtime.get("model", ""),

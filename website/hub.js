@@ -43,7 +43,7 @@ function render() {
     const graph = file ? "workflows/comfystream/" + file : path + "workflow-api.json";
     const card = document.createElement("article");
     card.innerHTML = `<small>MIN · ${mb} MB VRAM</small><h3>${name}</h3><p>${description}.</p>
-      <div><a href="https://raw.githubusercontent.com/eliteprox/comfystream/${revision}/${graph}">Graph JSON</a>
+      <div><a download href="downloads/${folder.split("/").pop()}.zip">Bundle ↓</a><a href="https://raw.githubusercontent.com/eliteprox/comfystream/${revision}/${graph}">Graph JSON</a>
       <a href="${tree}${path}pipeline.yaml">Manifest ↗</a></div>`;
     get("cards").append(card);
   }

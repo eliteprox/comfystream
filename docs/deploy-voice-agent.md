@@ -1,13 +1,11 @@
 # Deploy the voice agent
 
-One commit of this repository decides what runs: the image, the OpenAPI document that
-discovery points to, and the settings of each host. Nothing is edited on a host except its
-secrets file.
+Build the image and its OpenAPI document from one commit. Keep host settings and credentials outside version control.
 
 | What | Where |
 | --- | --- |
 | Services | `docker-compose.voice-runner.yml`, the same on every host |
-| A host's settings | `deploy/voice/<host>.env`, committed. `example.env` explains each one |
+| A host's settings | `deploy/voice/<host>.env`, local copy of `deploy/examples/voice.env` |
 | A host's secrets | A file on that host, mode `0600`, outside the checkout: `LIVEPEER_ORCH_SECRET`, and `VOICE_LLM_API_KEY` if the chat server asks for a key |
 | Image | `comfystream-voice-runner:<commit>`, built on the host |
 
@@ -44,7 +42,7 @@ the loaded image's ID is the record's `image_id`.
 ## 3. Set the host's settings
 
 Put `REV`, the commit the image was built from, in `VOICE_REVISION` of `deploy/voice/<host>.env`
-and commit that. The new commit is the one to check out for step 4. It is not `VOICE_REVISION`.
+and back up the previous settings outside the checkout before step 4.
 
 When the orchestrator is on another host:
 
@@ -84,7 +82,7 @@ When moving the agent to another host, stop the old one first, so discovery neve
 
 ## Roll back
 
-Check out the last commit of `deploy/voice/<host>.env` that worked, and repeat step 4. Its image
+Restore the last backup of `deploy/voice/<host>.env` that worked, and repeat step 4. Its image
 is still on the host, because each commit has its own tag. Remove an old image only when a newer
 one has passed step 5.
 

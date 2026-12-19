@@ -21,7 +21,7 @@ article,aside,pre{background:#192425;border:1px solid #344543;border-radius:14px
 <p>Illustration only. The bar shows slot occupancy. Active sessions block eviction. Idle workers can unload on timeout or when another pipeline needs capacity.</p>
 <a id="policy">Read the runner configuration ↗</a></aside></header>
 <section id="flows"><small>01 / REALTIME</small><h2>Find a workflow</h2>
-<p>These are ComfyUI API graphs. Install the models, node revisions and engines specified in each manifest before running locally. All five require compute capability 8.6 or higher. Live sessions accept parameters and presets, not arbitrary graph uploads.</p>
+<p>Each ZIP includes a ComfyUI API graph, a portable manifest and its node snapshot where applicable. Memory figures are planning estimates. Install the models, node revisions and engines specified in each manifest before running locally. All five require compute capability 8.6 or higher. Live sessions accept parameters and presets, not arbitrary graph uploads.</p>
 <label>GPU memory <select id="memory"><option value="99999">All sizes</option><option value="8192">8 GiB</option><option value="12288">12 GiB</option><option value="16384">16 GiB</option><option value="24576">24 GiB</option></select></label>
 <div class="grid" id="cards"></div></section>
 <section id="packs"><small>02 / NODE PACKS</small><h2>Package your own pipeline</h2>
@@ -30,8 +30,9 @@ article,aside,pre{background:#192425;border:1px solid #344543;border-radius:14px
 <section id="api"><small>03 / RUNNER CONTRACTS</small><h2>Inspect an OpenAPI document</h2>
 <p>These paths belong to individual runners. A published schema describes the request format. Check gateway support separately before sending a request.</p>
 <label>Application <select id="app"></select></label>
-<pre id="paths"></pre><a id="schema" download>Download OpenAPI JSON</a> · <a id="release">Original release</a>
+<pre id="paths"></pre><a id="schema" download>Download OpenAPI JSON</a> · <a id="release">Original release</a> · <a href="schemas/manifest.json">Model manifest</a>
 <h3>Desktop integration preview</h3>
+<p><a href="https://github.com/eliteprox/livepeer-ai-nodes/blob/codex/gateway-forms/docs/gateway.md">Set up the ComfyUI gateway node ↗</a> · <a href="https://github.com/eliteprox/livepeer-ai-nodes/pull/4">Review the draft</a></p>
 <p>Use the <a href="https://github.com/NE-Build-Track/inference-gateway">inference gateway</a> from a trusted client. Set GATEWAY to its HTTPS origin and choose a chat-capable model returned for your key. Keep the key out of browser code.</p>
 <pre>curl -fsS "$GATEWAY/v1/models" \
   -H "Authorization: Bearer $INFERENCE_KEY"

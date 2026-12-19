@@ -21,7 +21,7 @@ RECORD = {"role": "catalog", "source_revision": "c" * 40, "image_id": "sha256:" 
 
 
 @pytest.mark.parametrize(
-    "path", sorted((ROOT / "deploy/catalog").glob("*.json")), ids=lambda path: path.stem
+    "path", [ROOT / "deploy/examples/catalog.json"], ids=lambda path: path.stem
 )
 def test_a_hosts_settings_make_a_deployment_the_runner_accepts(tmp_path, path):
     deployment = renderer.render(json.loads(path.read_text()), RECORD)

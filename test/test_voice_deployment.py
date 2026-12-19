@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = (ROOT / "docker-compose.voice-runner.yml").read_text()
 REQUIRED = set(re.findall(r"\$\{(\w+):\?", COMPOSE))
 SECRETS = {"LIVEPEER_ORCH_SECRET", "VOICE_LLM_API_KEY"}
-HOSTS = sorted((ROOT / "deploy/voice").glob("*.env"))
+HOSTS = [ROOT / "deploy/examples/voice.env"]
 
 
 def settings(path):

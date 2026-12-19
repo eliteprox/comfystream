@@ -1,81 +1,81 @@
-branch,tip,ahead_main,nonmerge_patches_outside_deploy,open_pr,review
-add-devcontainer,86378508db39,3,3,,port review
-add-devcontainer-copy,aff6c9aedd77,4,4,,port review
-audio-support-squash,59666d853a73,1,1,,port review
-build_trt-rebase,6029c497758f,67,67,,port review
-codex/capability-platform,b22257ef8fcb,90,0,39,stack
-comfyui-base-devcontainer,a1241fd4f66e,49,49,,port review
-comfyui-base-devcontainer-cp,6538a12319e2,2,2,,port review
-comfyui-base-devcontainer-node-automation,dfc3b8e319f1,13,13,,port review
-comfyui-base-devcontainer-rebase,b333d55ce457,23,23,,port review
-comfyui-base-devcontainer-single-env,c87a60a888be,49,49,,port review
-container-fixes,8c7cf3a9744d,2,2,,port review
-container-run,3da89046291b,0,-,,in main
-cursor/add-mcp-server-for-whip-rtc-connection-eda3,2f62436ad813,8,8,11,port review
-cursor/add-terminal-command-for-build-trt-py-ca35,cba1b4fcaaf3,1,1,10,port review
-cursor/cleanup-pull-request-and-refine-documentation-65aa,57b3fb226804,1,1,,port review
-cursor/consolidate-dependencies-in-pyproject-toml-3867,ab3ca355f5f2,1,1,,port review
-cursor/enable-workflow-dispatch-for-opencv-cuda-build-yaml-76c9,36b8a5e96c3f,1,1,,port review
-cursor/summarize-changes-for-future-pr-98ac,4377203766e8,0,-,,in main
-cursor/update-opencv-build-and-create-artifact-workflow-4549,9256d2823756,3,3,18,port review
-cursor/update-readme-documentation-links-be91,c9d8dba2efdb,1,1,,port review
-dependabot/npm_and_yarn/ui/multi-c22e25d29b,751645b06dd3,1,1,21,dependency review
-dependabot/npm_and_yarn/ui/next-16.1.5,0c3660fe6f45,1,1,37,dependency review
-docker-image-docs,c98923ccd388,2,2,,port review
-dockerized,3050923437ab,36,36,,port review
-eliteprox/feat/api-webrtc,68cb28d0c70c,1,1,,port review
-eliteprox/multiprocess,638f3d4976a4,54,41,,port review
-env-docs,90692fff3a48,45,42,,port review
-feat/add-trickle,2e72f23392bf,10,10,,port review
-feat/airunner-whep,5d75ee9bb0e2,8,8,,port review
-feat/byoc-api-webrtc,372e0bfc5b52,8,8,,port review
-feat/byoc-warmup-custom-nodes,ce6b199b4b1d,37,25,,port review
-feat/comfy_runner,811fe5429d91,32,1,,port review
-feat/comfypeer-liverunner,e26d390d7229,66,0,41,stack
-feat/comfyui-args,4b8163ab93b4,53,0,40,stack
-feat/custom-nodes-config,9799c1b61ad9,34,7,,port review
-feat/docker-uv-latest,835456fd4286,3,1,,port review
-feat/ffmpeg-stream-batch,02ca83c9b2fa,75,0,42,stack
-feat/multiprocessing-trickle,d6fb969d97ba,7,7,,port review
-feat/opencv-build-random,863c90770f9d,5,5,,port review
-feat/pipeline-manifests,33b08527b865,96,0,44,stack
-feat/pipelines-phase-1-4,61af0fd8dbf2,100,0,45,stack
-feat/refactor-package-export-patch,a397d457298f,2,2,,port review
-feat/runner-deploy,b372d09b51d3,128,0,49,stack
-feat/runner-openapi-url,55938bfd6e47,117,0,48,stack
-feat/scope-batch,fa950a63e1f4,58,5,,port review
-feat/trickle-api-poc,a5db3acb391b,2,2,,port review
-feat/upgrade-comfyui,ba53202566b9,1,1,,port review
-feat/voice-agent-openapi,662b538450f3,109,0,,patch check
-feat/voice-agent-runner,85d79f684bff,107,0,46,stack
-feat/voice-llm-chat-app,d2625ec401d0,110,0,47,stack
-fix-install,06d60f15e16e,1,1,,port review
-fix-typo,674ea517eba4,1,1,,port review
-fix/catalog-warm-worker,0a356b481ad8,92,0,43,stack
-fix/mediapipe-protbuf-conflict,e71c7c18537b,1,1,,port review
-frame-skipping,850007ea42f1,1,1,,port review
-frame-skipping-io,ef67569e9a69,3,3,,port review
-frame-skipping-with-devcontainer,d91c787bfb31,28,28,,port review
-github-workflow-opencv,138bc8ca4018,7,7,,port review
-optional-deps,65cadf1a075e,37,25,,port review
-patch-1,355ade8d8079,1,1,,port review
-savetensor-split-images,864f2725a972,33,2,,port review
-scope,cd34b3d375f9,57,4,,port review
-snyk-fix-16eb3939a4e971e970753d4ef83e037e,a44d8700cbd1,1,1,35,dependency review
-snyk-fix-24b58775e7d871065edbed0693ad771c,1d63cd02c27a,1,1,36,dependency review
-snyk-fix-3597c783c2b450e97371c6819a2e42c1,8da81d24a366,1,1,33,dependency review
-snyk-fix-3cee59739a39130d3ddd402a90756813,84841cad27aa,1,1,31,dependency review
-snyk-fix-3e49d3b0390c3755d04b4bef2e3d860a,edbe6080185b,1,1,38,dependency review
-snyk-fix-45328025ddfd9b26d06ef3f57faca376,00862f55fc18,1,1,20,dependency review
-snyk-fix-550b8cf1a8b63904896a67c9e189313b,8834a2d86479,1,1,30,dependency review
-snyk-fix-7e24b8526c4609c6fe4b299ea46c0e1b,c9a8ace013e6,1,1,,dependency review
-snyk-fix-b420de49bc5346fbff765310c8e48b7d,75a758132efe,23,1,29,dependency review
-snyk-upgrade-1908debe767d0475fbfb6204d1bcafea,d5c3b8cf45ad,1,1,14,dependency review
-snyk-upgrade-1d98a02cc30c2a84496e28d878b99f8e,6f1393900427,1,1,15,dependency review
-snyk-upgrade-23d305f74dc977360a6efacff6fee3af,b6dde8f27265,1,1,17,dependency review
-snyk-upgrade-4277b175b03538e03e4c0ebf7048d0f0,74e0f90a931c,1,1,13,dependency review
-snyk-upgrade-e542f9f7dd69e5418387ef67884d482b,a803c56ce5de,1,1,16,dependency review
-test-cs,3c8351ffd63a,4,4,,port review
-update-workflows-cliptext,178aa1fbcdfa,2,2,,port review
-upgrade-hiddenswitch,d73d400db19e,7,7,,port review
-validate-install,fcb5afd74d4e,15,15,,port review
+branch,tip,ahead_main,nonmerge_patches_outside_deploy,open_pr,review,disposition
+add-devcontainer,86378508db39,3,3,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+add-devcontainer-copy,aff6c9aedd77,4,4,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+audio-support-squash,59666d853a73,1,1,,port review,Compare audio handling with scope-batch before porting.
+build_trt-rebase,6029c497758f,67,67,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+codex/capability-platform,b22257ef8fcb,90,0,39,stack,Review in stack. Original tip retained for audit.
+comfyui-base-devcontainer,a1241fd4f66e,49,49,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+comfyui-base-devcontainer-cp,6538a12319e2,2,2,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+comfyui-base-devcontainer-node-automation,dfc3b8e319f1,13,13,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+comfyui-base-devcontainer-rebase,b333d55ce457,23,23,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+comfyui-base-devcontainer-single-env,c87a60a888be,49,49,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+container-fixes,8c7cf3a9744d,2,2,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+container-run,3da89046291b,0,-,,in main,No port. Already reachable from main.
+cursor/add-mcp-server-for-whip-rtc-connection-eda3,2f62436ad813,8,8,11,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+cursor/add-terminal-command-for-build-trt-py-ca35,cba1b4fcaaf3,1,1,10,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+cursor/cleanup-pull-request-and-refine-documentation-65aa,57b3fb226804,1,1,,port review,Retain as reference. Check links against developer hub.
+cursor/consolidate-dependencies-in-pyproject-toml-3867,ab3ca355f5f2,1,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+cursor/enable-workflow-dispatch-for-opencv-cuda-build-yaml-76c9,36b8a5e96c3f,1,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+cursor/summarize-changes-for-future-pr-98ac,4377203766e8,0,-,,in main,No port. Already reachable from main.
+cursor/update-opencv-build-and-create-artifact-workflow-4549,9256d2823756,3,3,18,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+cursor/update-readme-documentation-links-be91,c9d8dba2efdb,1,1,,port review,Retain as reference. Check links against developer hub.
+dependabot/npm_and_yarn/ui/multi-c22e25d29b,751645b06dd3,1,1,21,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+dependabot/npm_and_yarn/ui/next-16.1.5,0c3660fe6f45,1,1,37,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+docker-image-docs,c98923ccd388,2,2,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+dockerized,3050923437ab,36,36,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+eliteprox/feat/api-webrtc,68cb28d0c70c,1,1,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+eliteprox/multiprocess,638f3d4976a4,54,41,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+env-docs,90692fff3a48,45,42,,port review,Retain as reference. Check links against developer hub.
+feat/add-trickle,2e72f23392bf,10,10,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+feat/airunner-whep,5d75ee9bb0e2,8,8,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+feat/byoc-api-webrtc,372e0bfc5b52,8,8,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+feat/byoc-warmup-custom-nodes,ce6b199b4b1d,37,25,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+feat/comfy_runner,811fe5429d91,32,1,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+feat/comfypeer-liverunner,e26d390d7229,66,0,41,stack,Review in stack. Original tip retained for audit.
+feat/comfyui-args,4b8163ab93b4,53,0,40,stack,Review in stack. Original tip retained for audit.
+feat/custom-nodes-config,9799c1b61ad9,34,7,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+feat/docker-uv-latest,835456fd4286,3,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+feat/ffmpeg-stream-batch,02ca83c9b2fa,75,0,42,stack,Review in stack. Original tip retained for audit.
+feat/multiprocessing-trickle,d6fb969d97ba,7,7,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+feat/opencv-build-random,863c90770f9d,5,5,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+feat/pipeline-manifests,33b08527b865,96,0,44,stack,Review in stack. Original tip retained for audit.
+feat/pipelines-phase-1-4,61af0fd8dbf2,100,0,45,stack,Review in stack. Original tip retained for audit.
+feat/refactor-package-export-patch,a397d457298f,2,2,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+feat/runner-deploy,b372d09b51d3,128,0,49,stack,Review in stack. Original tip retained for audit.
+feat/runner-openapi-url,55938bfd6e47,117,0,48,stack,Review in stack. Original tip retained for audit.
+feat/scope-batch,fa950a63e1f4,58,5,,port review,Port audio-only and workspace detection selectively. Compare job concurrency with supervisor.
+feat/trickle-api-poc,a5db3acb391b,2,2,,port review,Review transport behavior against current live runner. Require interoperability fixture.
+feat/upgrade-comfyui,ba53202566b9,1,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+feat/voice-agent-openapi,662b538450f3,109,0,,patch check,No duplicate PR. Both patches represented in #48.
+feat/voice-agent-runner,85d79f684bff,107,0,46,stack,Review in stack. Original tip retained for audit.
+feat/voice-llm-chat-app,d2625ec401d0,110,0,47,stack,Review in stack. Original tip retained for audit.
+fix-install,06d60f15e16e,1,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+fix-typo,674ea517eba4,1,1,,port review,Retain as reference. Check links against developer hub.
+fix/catalog-warm-worker,0a356b481ad8,92,0,43,stack,Review in stack. Original tip retained for audit.
+fix/mediapipe-protbuf-conflict,e71c7c18537b,1,1,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+frame-skipping,850007ea42f1,1,1,,port review,Benchmark dropped frames against current realtime worker before porting.
+frame-skipping-io,ef67569e9a69,3,3,,port review,Benchmark dropped frames against current realtime worker before porting.
+frame-skipping-with-devcontainer,d91c787bfb31,28,28,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+github-workflow-opencv,138bc8ca4018,7,7,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+optional-deps,65cadf1a075e,37,25,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+patch-1,355ade8d8079,1,1,,port review,Retain as reference. Check links against developer hub.
+savetensor-split-images,864f2725a972,33,2,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+scope,cd34b3d375f9,57,4,,port review,Review through feat/scope-batch.
+snyk-fix-16eb3939a4e971e970753d4ef83e037e,a44d8700cbd1,1,1,35,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-24b58775e7d871065edbed0693ad771c,1d63cd02c27a,1,1,36,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-3597c783c2b450e97371c6819a2e42c1,8da81d24a366,1,1,33,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-3cee59739a39130d3ddd402a90756813,84841cad27aa,1,1,31,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-3e49d3b0390c3755d04b4bef2e3d860a,edbe6080185b,1,1,38,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-45328025ddfd9b26d06ef3f57faca376,00862f55fc18,1,1,20,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-550b8cf1a8b63904896a67c9e189313b,8834a2d86479,1,1,30,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-7e24b8526c4609c6fe4b299ea46c0e1b,c9a8ace013e6,1,1,,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-fix-b420de49bc5346fbff765310c8e48b7d,75a758132efe,23,1,29,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-upgrade-1908debe767d0475fbfb6204d1bcafea,d5c3b8cf45ad,1,1,14,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-upgrade-1d98a02cc30c2a84496e28d878b99f8e,6f1393900427,1,1,15,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-upgrade-23d305f74dc977360a6efacff6fee3af,b6dde8f27265,1,1,17,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-upgrade-4277b175b03538e03e4c0ebf7048d0f0,74e0f90a931c,1,1,13,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+snyk-upgrade-e542f9f7dd69e5418387ef67884d482b,a803c56ce5de,1,1,16,dependency review,Re-evaluate advisory and lockfile after integration. Keep review open.
+test-cs,3c8351ffd63a,4,4,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+update-workflows-cliptext,178aa1fbcdfa,2,2,,port review,Retain for isolated regression review. Do not merge the historical branch wholesale.
+upgrade-hiddenswitch,d73d400db19e,7,7,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
+validate-install,fcb5afd74d4e,15,15,,port review,Hold. Compare against pinned runtime and clean builds before restoring build changes.
