@@ -95,3 +95,13 @@ def test_renderer_rejects_implicit_fal_advertising():
     value["runner_services"]["live"]["command"] = ["--enable-fal"]
     with pytest.raises(ValueError, match="FAL is disabled"):
         renderer.render(value)
+
+
+def test_renderer_passes_the_openapi_base_url_to_the_catalog():
+    value = inventory()
+    value["openapi_base_url"] = "https://docs.example/openapi/runners/comfystream"
+    _, deployment = renderer.render(value)
+    assert deployment["openapi_base_url"] == value["openapi_base_url"]
+    value["openapi_base_url"] = "http://docs.example/openapi/"
+    with pytest.raises(ValueError, match="openapi_base_url"):
+        renderer.render(value)

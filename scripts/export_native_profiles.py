@@ -5,14 +5,10 @@ Existing upstream profile files are never replaced.
 """
 
 import argparse
-import asyncio
-import copy
 import hashlib
 import json
-import tempfile
 from pathlib import Path
 
-from aiohttp.test_utils import TestClient, TestServer
 from jsonschema import Draft202012Validator
 
 
@@ -45,54 +41,17 @@ def document(profile, capability, paths):
     }
 
 
-async def catalog_profiles():
+def catalog_profiles():
     from stream_pack.catalog import load_catalog
 
-    from comfystream.server.catalog_runner import DEFAULT_CAPABILITIES, PROFILES, create_app
+    from comfystream.server.catalog_runner import PROFILES, catalog_operation
 
-    class Client:
-        catalog = load_catalog()
-
-        async def validate_capabilities(self, _names):
-            pass
-
-        async def close(self):
-            pass
-
-    async def register(*_args, **_kwargs):
-        class Registration:
-            async def close(self):
-                pass
-
-        return Registration()
-
-    with tempfile.TemporaryDirectory() as temp:
-        client = Client()
-        client.input_dir = client.output_dir = temp
-        config = {
-            "image": "local/schema-export@sha256:" + "0" * 64,
-            "capacity_group": "schema-export",
-            "models": {
-                name: {"app": name, "runner_id": name, "price": "0.02"}
-                for name in DEFAULT_CAPABILITIES
-            },
-        }
-        app = create_app(
-            client,
-            config,
-            orchestrator="http://127.0.0.1:1",
-            secret="unused",
-            runner_url="http://127.0.0.1:8993",
-            register_fn=register,
-        )
-        async with TestClient(TestServer(app)) as http:
-            response = await http.get("/openapi.json")
-            routes = (await response.json())["paths"]
+    catalog = load_catalog()
     results = {}
     capabilities = {"birefnet": "image-edit", "ace-music": "music", "triposr": "image-to-3d"}
     for name, capability in capabilities.items():
-        path, profile, operation_id = PROFILES[client.catalog[name].document["operation"]]
-        operation = copy.deepcopy(routes["/catalog/" + name + path]["post"])
+        path, profile, operation_id = PROFILES[catalog[name].document["operation"]]
+        operation = catalog_operation(name, catalog[name])
         operation["operationId"] = operation_id
         # model selection belongs to the runner envelope, not a model-specific registry entry.
         for media in operation["requestBody"]["content"].values():
@@ -100,6 +59,7 @@ async def catalog_profiles():
         operation["x-livepeer"] = operation_extensions(
             [
                 (400, "input_invalid"),
+                (404, "unavailable"),
                 (413, "input_unsupported"),
                 (415, "input_unsupported"),
                 (502, "upstream_failed"),
@@ -276,7 +236,7 @@ def swarm_profile():
     return result
 
 
-async def main():
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--standard", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -286,7 +246,7 @@ async def main():
     operation_validator = Draft202012Validator(
         {"$ref": "#/$defs/operation", "$defs": schema["$defs"]}
     )
-    profiles = await catalog_profiles()
+    profiles = catalog_profiles()
     ffmpeg = ffmpeg_profile()
     profiles[ffmpeg["x-livepeer"]["profile"]] = ffmpeg
     for entry in (live_profile(), live_profile(workflow=True), swarm_profile()):
@@ -333,4 +293,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

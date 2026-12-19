@@ -19,7 +19,7 @@ from stream_pack.catalog import load_catalog
 from comfystream.gpu_admission import SharedGpuLock
 
 
-def _initialize_worker(gpu: str, input_dir: str, output_dir: str):
+def _initialize_worker(gpu: str, input_dir: str, output_dir: str) -> None:
     os.environ["CUDA_VISIBLE_DEVICES"] = gpu
     os.environ["STREAM_PACK_INPUT_DIR"] = input_dir
     os.environ["STREAM_PACK_OUTPUT_DIR"] = output_dir
@@ -34,7 +34,7 @@ def _initialize_worker(gpu: str, input_dir: str, output_dir: str):
     def local_lookup(folder_name, filename, *args, **kwargs):
         paths = folder_paths._folder_names_and_paths()
         path = paths.first_existing_or_none(folder_name, construct_path(filename))
-        if path:
+        if path is not None:
             return str(path)
         root = (Path(os.environ["COMFYUI_CWD"]) / "models" / folder_name).resolve()
         candidate = Path(os.path.abspath(root / filename))

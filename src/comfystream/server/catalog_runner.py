@@ -33,8 +33,8 @@ log = logging.getLogger("comfystream.catalog")
 
 REQUIRED = {"app", "runner_id", "price"}
 DEFAULT_CAPABILITIES = ("flux-image", "birefnet", "whisper", "ace-music", "triposr")
-# Catalog operation, registry profile, registry operationId. The operations' paths match the
-# profile defaults, so the envelope does not repeat them.
+# Catalog operation, HTTP path, registry profile, registry operationId.
+# The envelope states each path, so a gateway needs no registry lookup to call it.
 PROFILES = {
     "images_generations": (
         "openai.images.v1",
@@ -97,13 +97,21 @@ def deployment_revision(image, profile, model):
 
 def declarations(client, config):
     """Validate all operator configuration before advertising any model."""
-    if set(config) != {"image", "capacity_group", "models"}:
+    if not {"image", "capacity_group", "models"} <= set(config) <= {
+        "image",
+        "capacity_group",
+        "models",
+        "openapi_base_url",
+    }:
         raise ValueError("Unexpected deployment configuration")
     if not re.fullmatch(r".+@sha256:[0-9a-f]{64}", config["image"]):
         raise ValueError("An immutable image digest is required")
     group = config["capacity_group"]
     if not isinstance(group, str) or not 1 <= len(group) <= 64:
         raise ValueError("A shared capacity identity is required")
+    openapi_base = config.get("openapi_base_url", "")
+    if openapi_base and not re.fullmatch(r"https://[^\s?#]+[^\s?#/]", openapi_base):
+        raise ValueError("openapi_base_url must be an https URL without a trailing slash")
     result = {}
     for name, settings in config["models"].items():
         if name not in DEFAULT_CAPABILITIES or not (
@@ -127,11 +135,14 @@ def declarations(client, config):
         if isinstance(revision, str) and revision:
             model["revision"] = revision
         digest = config["image"].rsplit("@", 1)[1]
+        declared = {"profile": profile, "path": path, "method": "POST"}
+        if openapi_base:
+            declared["openapi_url"] = f"{openapi_base}/{name}.json"
         metadata = {
             "runner_contract": 1,
             "deployment_revision": deployment_revision(config["image"], profile, model),
             "model": model,
-            "endpoints": {endpoint: {"profile": profile}},
+            "endpoints": {endpoint: declared},
             "runtime": {"image": digest},
             "capacity_group": {"id": group, "slots": 1},
         }
@@ -387,7 +398,33 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
 
 
 def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=None):
-    app = web.Application(client_max_size=32 * 1024 * 1024)
+    routes = {name: path for name, (_, _, path, _) in declarations(client, config).items()}
+
+    @web.middleware
+    async def unknown_route(request, handler):
+        """Answer a wrong path the way OpenAI's API does, naming the route this process serves."""
+        try:
+            return await handler(request)
+        except (web.HTTPNotFound, web.HTTPMethodNotAllowed) as exc:
+            parts = request.path.split("/", 3)
+            if len(parts) > 2 and parts[1] == "catalog" and parts[2] in routes:
+                sent = "/" + (parts[3] if len(parts) > 3 else "")
+                message = f"Invalid URL ({request.method} {sent}); use POST {routes[parts[2]]}"
+            else:
+                message = f"Invalid URL ({request.method} {request.path})"
+            return web.json_response(
+                {
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": message,
+                        "param": None,
+                        "code": "unknown_url",
+                    }
+                },
+                status=exc.status,
+            )
+
+    app = web.Application(client_max_size=32 * 1024 * 1024, middlewares=[unknown_route])
     mount(app, client, config, orchestrator=orchestrator, secret=secret, runner_url=runner_url, register_fn=register_fn)
     return app
 

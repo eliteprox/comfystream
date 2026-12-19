@@ -7,7 +7,12 @@ import pytest
 from aiohttp.test_utils import TestServer
 from stream_pack.catalog import load_catalog
 
-from comfystream.server.catalog_runner import DEFAULT_CAPABILITIES, create_app, declarations
+from comfystream.server.catalog_runner import (
+    DEFAULT_CAPABILITIES,
+    capability_openapi,
+    create_app,
+    declarations,
+)
 
 
 class Client:
@@ -43,6 +48,7 @@ def config():
     return {
         "image": "example/runner@sha256:" + "a" * 64,
         "capacity_group": "ada0",
+        "openapi_base_url": "https://docs.example/openapi/runners/comfystream",
         "models": {
             name: {"app": "catalog-" + name, "runner_id": "ada-" + name, "price": "0.01"}
             for name in DEFAULT_CAPABILITIES
@@ -101,6 +107,15 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
             "comfystream.music.v1",
             "comfystream.meshes.v1",
         }
+        flux = next(m for m in metadata if m["model"]["name"] == "black-forest-labs/FLUX.2-klein-4B")
+        assert flux["endpoints"] == {
+            "images": {
+                "profile": "openai.images.v1",
+                "path": "/v1/images/generations",
+                "method": "POST",
+                "openapi_url": "https://docs.example/openapi/runners/comfystream/flux-image.json",
+            }
+        }
         raw = [r["metadata"] for r in registrations]
         assert all("inference_contract" not in item for item in metadata)
         assert all("stream_usage" not in item for item in raw)
@@ -113,6 +128,19 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
                     "requestBody"
                 ]["content"]
                 assert set(transcription) == {"application/json", "multipart/form-data"}
+            async with http.post(server.make_url("/catalog/flux-image"), json={}) as response:
+                assert response.status == 404
+                assert (await response.json())["error"] == {
+                    "type": "invalid_request_error",
+                    "message": "Invalid URL (POST /); use POST /v1/images/generations",
+                    "param": None,
+                    "code": "unknown_url",
+                }
+            async with http.get(
+                server.make_url("/catalog/flux-image/v1/images/generations")
+            ) as response:
+                assert response.status == 405
+                assert "use POST /v1/images/generations" in (await response.json())["error"]["message"]
             model = client.catalog["flux-image"].document["model"]["source"]
             async with http.post(
                 server.make_url("/catalog/flux-image/v1/images/generations"),
@@ -232,4 +260,23 @@ def test_deployment_rejects_omitted_models_and_mutable_images(tmp_path):
     value = config()
     value["image"] = "example:latest"
     with pytest.raises(ValueError):
+        declarations(client, value)
+
+
+def test_capability_documents_use_openai_paths_and_the_exact_model(tmp_path):
+    client = Client(tmp_path)
+    document = capability_openapi("flux-image", client.catalog["flux-image"])
+    assert list(document["paths"]) == ["/v1/images/generations"]
+    schema = document["paths"]["/v1/images/generations"]["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
+    assert schema["properties"]["model"] == {
+        "type": "string",
+        "const": "black-forest-labs/FLUX.2-klein-4B",
+    }
+    assert {"model", "prompt"} <= set(schema["required"])
+    assert "width" not in schema["properties"] and "size" in schema["properties"]
+    value = config()
+    value["openapi_base_url"] = "https://docs.example/"
+    with pytest.raises(ValueError, match="openapi_base_url"):
         declarations(client, value)

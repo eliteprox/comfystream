@@ -36,7 +36,7 @@ REQUIRED = {
     "checkpoints",
     "models",
 }
-OPTIONAL = {"runner_services", "catalog_runtime_image", "catalog_extra_mounts"}
+OPTIONAL = {"runner_services", "catalog_runtime_image", "catalog_extra_mounts", "openapi_base_url"}
 
 
 def render(config):
@@ -245,6 +245,10 @@ def render(config):
         "capacity_group": config["capacity_group"],
         "models": config["models"],
     }
+    if "openapi_base_url" in config:
+        if not re.fullmatch(r"https://[^\s?#]+[^\s?#/]", config["openapi_base_url"]):
+            raise ValueError("openapi_base_url must be an https URL without a trailing slash")
+        deployment["openapi_base_url"] = config["openapi_base_url"]
     return compose, deployment
 
 

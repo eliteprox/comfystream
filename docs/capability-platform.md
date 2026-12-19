@@ -63,9 +63,12 @@ are supplied only through `LIVEPEER_ORCH_SECRET`. Other required environment val
 are `LIVEPEER_ORCH_URL`, `COMFYUI_CWD` and `COMFYSTREAM_CAPACITY_FILE`.
 
 Each registration URL ends in `/catalog/{capability}`; the orchestrator appends the
-standard operation path. `/catalog/{capability}/openapi.json` describes one application,
-with paths relative to it, and `/openapi.json` describes them all as this process serves
-them. [Published copies](voice-agent.md#advertise-the-openapi-document) exist because callers
+caller's OpenAI-convention path, such as `/v1/images/generations`, with `model` set to
+the registered `model.name`. Each envelope endpoint states its `path` and `method`. Any
+other path answers an OpenAI-style 404 naming the served route.
+`/catalog/{capability}/openapi.json` describes one application, with paths relative to
+it, and `/openapi.json` describes them all as this process serves them.
+[Published copies](voice-agent.md#advertise-the-openapi-document) exist because callers
 on the network can reach neither. Image output uses
 OpenAI base64 response shapes, transcription accepts multipart `file`, and extension
 routes return typed base64 media. Image inputs accept inline data URLs or multipart
