@@ -325,7 +325,7 @@ def engine_steps(manifest: PipelineManifest, ctx: Context) -> list[Step]:
         record = built.get(str(output))
         same_arch = record is None or record.get("compute_capability") == ctx.compute_capability
         done = output.is_file() and same_arch
-        detail = str(output.relative_to(ctx.workspace))
+        detail = output.relative_to(ctx.workspace).as_posix()
         if not ctx.compute_capability:
             detail += " (no GPU visible: built per GPU arch on the target card)"
         if output.is_file() and not same_arch:
