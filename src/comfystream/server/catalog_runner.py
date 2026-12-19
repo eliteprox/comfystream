@@ -255,13 +255,15 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
                     inputs["audio"] = inputs.pop("file")
                     if inputs.pop("response_format", "json") != "json":
                         raise ValueError()
-                if name == "flux-image":
+                if name in {"flux-image", "birefnet"}:
+                    count = inputs.pop("n", 1)
                     if (
-                        inputs.pop("n", 1) != 1
+                        not (type(count) is int and count == 1 or
+                             request.content_type == "multipart/form-data" and count == "1")
                         or inputs.pop("response_format", "b64_json") != "b64_json"
                     ):
                         raise ValueError()
-                    if "size" in inputs:
+                    if name == "flux-image" and "size" in inputs:
                         width, height = inputs.pop("size").split("x")
                         if "width" in inputs or "height" in inputs:
                             raise ValueError()
@@ -289,7 +291,7 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
                     )
                 if name == "whisper":
                     return web.json_response({"text": result["text"]})
-                if name == "flux-image":
+                if name in {"flux-image", "birefnet"}:
                     return web.json_response(
                         {
                             "created": int(time.time()),
@@ -341,6 +343,9 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
 
     for name, (_, spec, path, _) in entries.items():
         app.router.add_post("/catalog/" + name + path, handler(name, spec))
+        if name == "birefnet":
+            # Preserve the registered legacy profile while clients migrate.
+            app.router.add_post("/catalog/birefnet/v1/image-transformations", handler(name, spec))
 
     async def health(request):
         return web.json_response({"status": "ready", "capabilities": list(entries)})

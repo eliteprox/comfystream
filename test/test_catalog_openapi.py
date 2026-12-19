@@ -105,3 +105,10 @@ def test_an_address_callers_cannot_use_is_refused_before_anything_is_advertised(
     with pytest.raises(ValueError):
         openapi_link(url)
     assert openapi_link("") == {}
+
+
+def test_edit_advertises_multipart_image_and_fixed_model():
+    assert PATHS["image_transformations"] == "/v1/images/edits"
+    schema = schema_of("birefnet", "multipart/form-data")
+    assert schema["properties"]["image"]["format"] == "binary"
+    assert {"image", "model"} <= set(schema["required"])

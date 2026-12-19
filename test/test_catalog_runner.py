@@ -141,14 +141,21 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
                 ) as response:
                     assert response.status == 400
             async with http.post(
-                server.make_url("/catalog/birefnet/v1/image-transformations"),
+                server.make_url("/catalog/birefnet/v1/images/edits"),
                 json={
                     "model": client.catalog["birefnet"].document["model"]["source"],
                     "image": "/etc/passwd",
                 },
             ) as response:
                 assert response.status == 400
-        assert len(client.calls) == 2
+            edit = aiohttp.FormData()
+            edit.add_field("model", client.catalog["birefnet"].document["model"]["source"])
+            edit.add_field("image", b"png fixture", filename="input.png", content_type="image/png")
+            edit.add_field("n", "1")
+            async with http.post(server.make_url("/catalog/birefnet/v1/images/edits"), data=edit) as response:
+                assert response.status == 200
+                assert base64.b64decode((await response.json())["data"][0]["b64_json"]) == b"image fixture"
+        assert len(client.calls) == 3
         assert list(Path(client.input_dir).iterdir()) == []
         assert list(Path(client.output_dir).iterdir()) == []
     assert len(closed) == 5 and client.closed
