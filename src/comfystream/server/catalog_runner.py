@@ -29,8 +29,8 @@ log = logging.getLogger("comfystream.catalog")
 
 REQUIRED = {"app", "runner_id", "price"}
 DEFAULT_CAPABILITIES = ("flux-image", "birefnet", "whisper", "ace-music", "triposr")
-# Catalog operation, registry profile, registry operationId. The operations' paths match the
-# profile defaults, so the envelope does not repeat them.
+# Catalog operation, registry profile, registry operationId. The envelope states each path, so a
+# gateway needs no registry lookup to call it.
 PROFILES = {
     "images_generations": (
         "openai.images.v1",
@@ -127,7 +127,7 @@ def declarations(client, config):
             "runner_contract": 1,
             "deployment_revision": deployment_revision(config["image"], profile, model),
             "model": model,
-            "endpoints": {endpoint: {"profile": profile}},
+            "endpoints": {endpoint: {"profile": profile, "path": path, "method": "POST"}},
             "runtime": {"image": digest},
             "capacity_group": {"id": group, "slots": 1},
         }
@@ -147,7 +147,31 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
     if not runner_url.startswith("http://127.0.0.1:"):
         raise ValueError("This runner must share the orchestrator host and use loopback")
     registrations = []
-    app = web.Application(client_max_size=32 * 1024 * 1024)
+
+    @web.middleware
+    async def unknown_route(request, handler):
+        try:
+            return await handler(request)
+        except (web.HTTPNotFound, web.HTTPMethodNotAllowed) as exc:
+            parts = request.path.split("/", 3)
+            if len(parts) > 2 and parts[1] == "catalog" and parts[2] in entries:
+                sent = "/" + (parts[3] if len(parts) > 3 else "")
+                message = f"Invalid URL ({request.method} {sent}); use POST {entries[parts[2]][2]}"
+            else:
+                message = f"Invalid URL ({request.method} {request.path})"
+            return web.json_response(
+                {
+                    "error": {
+                        "type": "invalid_request_error",
+                        "message": message,
+                        "param": None,
+                        "code": "unknown_url",
+                    }
+                },
+                status=exc.status,
+            )
+
+    app = web.Application(client_max_size=32 * 1024 * 1024, middlewares=[unknown_route])
 
     async def lifecycle(app):
         try:

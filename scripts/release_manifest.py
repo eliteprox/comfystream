@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+from render_catalog_deployment import DOCUMENTS
+
 
 def manifest(folder: Path, sha: str) -> dict:
     if not re.fullmatch("[0-9a-f]{40}", sha):
@@ -25,7 +27,7 @@ def manifest(folder: Path, sha: str) -> dict:
         if len(ids) != 1 or ids & models.keys():
             raise ValueError(f"Missing or ambiguous model for {path}")
         models[ids.pop()] = {
-            "openapi_url": f"https://github.com/eliteprox/comfystream/releases/download/openapi-{sha}/{path.name}",
+            "openapi_url": f"{DOCUMENTS}/{sha}/{path.name}",
             "sha256": hashlib.sha256(data).hexdigest(),
         }
     if not models:

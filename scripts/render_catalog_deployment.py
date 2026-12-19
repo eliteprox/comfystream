@@ -9,13 +9,14 @@ import json
 import os
 from pathlib import Path
 
-RELEASES = "https://github.com/eliteprox/comfystream/releases/download"
+# Each commit's documents sit in a folder of their own there, never changed once published.
+DOCUMENTS = "https://openapi.edge.eliteencoder.net/runners/comfystream"
 
 
 def render(settings, record):
     if record["role"] != "catalog":
         raise ValueError(f"This is the build record of a {record['role']} image, not a catalog one")
-    documents = f"{RELEASES}/openapi-{record['source_revision']}"
+    documents = f"{DOCUMENTS}/{record['source_revision']}"
     return {
         "image": "local/comfystream-catalog@" + record["image_id"],
         "capacity_group": settings["capacity_group"],

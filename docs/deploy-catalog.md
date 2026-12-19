@@ -8,12 +8,9 @@ One commit gives the image and published documents. Keep host settings local. `R
 
 ## 1. Publish the documents
 
-Each app advertises its OpenAPI document from the release `openapi-REV`. If there is none, push
-the tag and wait for the `Publish OpenAPI documents` workflow:
-
-```sh
-git tag "openapi-$REV" "$REV" && git push origin "openapi-$REV"
-```
+Each app advertises its OpenAPI document from
+`https://openapi.edge.eliteencoder.net/runners/comfystream/REV/`. If that folder doesn't exist,
+[publish it](voice-agent.md#advertise-the-openapi-document).
 
 ## 2. Build
 
@@ -53,7 +50,7 @@ A price may be written as a number in one and as text in the other.
 ## 5. Check
 
 1. Discovery lists the five apps with the same names, prices and capacity as before. Each has an
-   `openapi_url` in the release `openapi-REV`, which opens without signing in.
+   `openapi_url` in the folder `REV`, which opens without signing in.
 2. The other apps on the orchestrator haven't changed.
 3. Two pictures in a row work, asked for on the host at
    `http://127.0.0.1:8993/catalog/flux-image/v1/images/generations`. Such a call costs nothing. The

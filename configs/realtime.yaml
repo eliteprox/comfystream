@@ -31,6 +31,10 @@
 # Evicted pipelines re-register cold. If the blockers are streaming, the
 # stream is refused with capacity_unavailable. exclusive pipelines load alone.
 # combinations, when set, require the loaded set to fit inside one group.
+# shared_locks maps a GPU to the batch catalog runner's COMFYSTREAM_CAPACITY_FILE
+# (mounted read-write in this container) when both runners use that GPU. Batch
+# demand then unloads idle live pipelines there, and a stream waits for the batch
+# model to unload. Unset here: this host's catalog runs on the RTX 4000 Ada.
 
 capacity:
   max_loaded: 1

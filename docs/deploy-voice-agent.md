@@ -11,14 +11,10 @@ Build the image and its OpenAPI document from one commit. Keep host settings and
 
 ## 1. Publish the document
 
-Push the commit, then tag it. The `Publish OpenAPI documents` workflow makes the release.
-
-```sh
-REV=$(git rev-parse HEAD)
-git tag "openapi-$REV" && git push <remote> "openapi-$REV"
-```
-
-Wait until `voice-agent.openapi.json` downloads from that release without signing in.
+Push the commit, then [publish its documents](voice-agent.md#advertise-the-openapi-document)
+unless that folder exists already. Wait until
+`https://openapi.edge.eliteencoder.net/runners/comfystream/$REV/voice-agent.openapi.json`
+downloads without signing in.
 
 ## 2. Build the image
 

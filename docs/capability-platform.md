@@ -63,7 +63,10 @@ are supplied only through `LIVEPEER_ORCH_SECRET`. Other required environment val
 are `LIVEPEER_ORCH_URL`, `COMFYUI_CWD` and `COMFYSTREAM_CAPACITY_FILE`.
 
 Each registration URL ends in `/catalog/{capability}`; the orchestrator appends the
-standard operation path. `/catalog/{capability}/openapi.json` describes one application,
+caller's OpenAI-convention path, such as `/v1/images/generations` with `model` set to the
+registered `model.name`. Each envelope endpoint states that `path` and its `method`, and any
+other path answers an OpenAI-style 404 naming the served route.
+`/catalog/{capability}/openapi.json` describes one application,
 with paths relative to it, and `/openapi.json` describes them all as this process serves
 them. [Published copies](voice-agent.md#advertise-the-openapi-document) exist because callers
 on the network can reach neither. Image output uses
@@ -85,6 +88,13 @@ joins its worker before releasing the slot. Active requests are never evicted by
 capacity demand. Cancellation, failure and shutdown also join the worker. All
 containers sharing a capacity file must support this demand protocol; older clients
 that only wait on the capacity lock cannot request eviction from a warm owner.
+
+The live runner joins the same protocol when its `realtime.yaml` lists the GPU under
+`capacity.shared_locks`, pointing at the catalog's capacity file mounted read-write
+in the live container. The realtime supervisor holds that lock while any pipeline is
+loaded on the GPU. Batch demand evicts its idle pipelines, which respawn cold;
+streaming pipelines finish first. A stream for an unloaded pipeline publishes demand
+and waits for the idle batch worker to unload before it loads.
 
 
 ## Repeatable runner-contract v1 deployment
