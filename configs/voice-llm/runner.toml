@@ -1,0 +1,39 @@
+# How voice-llm (docker-compose.voice-runner.yml) is offered on the network as `chat`.
+# voice-llm-ready tests it and voice-llm-register registers it, both from this file:
+# restart them after a change.
+
+[runner]
+id = "eliteprd1-qwen25-7b"
+app = "chat"
+mode = "single-shot"
+capacity = 4
+url = "http://127.0.0.1:8000"
+health_url = "http://127.0.0.1:18201/healthz"
+
+[price]
+amount = 0.00012
+currency = "usd"
+unit = "fixed"
+
+[model]
+name = "qwen2.5-7b-instruct"
+source = "hf:Qwen/Qwen2.5-7B-Instruct-AWQ"
+revision = "b25037543e9394b818fdfca67ab2a00ecc7dd641"
+
+[[endpoints]]
+name = "chat_completions"
+profile = "openai.chat.v2"
+
+[limits]
+context_tokens = 16384
+
+[runtime]
+name = "vllm"
+image = "sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34"
+
+[reasoning]
+default = "off"
+
+[revision]
+images = ["python@sha256:6dd8b6dab6b3adc7812bab69eca5dbdc1a5cc690ad28306d234ffb4ef8ac9753", "vllm/vllm-openai@sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34"]
+settings = { context_tokens = 16384, runtime = "vllm", tool_parser = "hermes" }
