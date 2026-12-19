@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ComfyStream — ComfyUI on Livepeer</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1160px;padding:0 5%;font:17px/1.55 system-ui;background:#101718;color:#f2f6ef}
+nav,section,header{border-bottom:1px solid #364342;padding:42px 0}nav,footer{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:22px 0}nav strong{margin-right:auto;font-size:21px}a{color:#a5f7bf;text-underline-offset:4px}a:hover{color:white}
+header,.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:32px;align-items:center}h1,h2,h3{line-height:1.08;letter-spacing:-.04em;margin:14px 0}h1{font-size:clamp(44px,6vw,78px)}h2{font-size:38px}h3{font-size:23px}p{color:#bdccca;max-width:72ch}small,label,code,button,select,pre{font:14px/1.55 monospace}small{color:#a5f7bf;letter-spacing:.08em}
+article,aside,pre{background:#192425;border:1px solid #344543;border-radius:14px;padding:22px;min-width:0}button,select{border:1px solid #608078;border-radius:8px;padding:10px;background:#192425;color:white;cursor:pointer}button:hover,button:focus{border-color:#a5f7bf}button:first-of-type{background:#aeffbf;color:#10251c}pre{overflow:auto}#gpu{height:14px;background:#354342;border-radius:8px;margin:18px 0}#load{background:#a5f7bf;height:100%;border-radius:8px;transition:width .35s}#cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:14px;align-items:stretch;margin-top:20px}article{display:flex;flex-direction:column}article p{flex:1}article a{margin-right:15px}#state{min-height:80px}section{scroll-margin-top:10px}footer{font-size:14px}
+@media(max-width:780px){header,.grid{grid-template-columns:1fr}nav{gap:12px;font-size:14px}nav strong{width:100%}}
+</style>
+<nav><strong>◈ ComfyStream</strong><a href="#flows">Workflows</a><a href="#packs">Node packs</a><a href="#api">API reference</a></nav>
+<header><div><small>LIVEPEER / DEVELOPER PREVIEW</small>
+<h1>Run ComfyUI on Livepeer GPUs.</h1>
+<p>Choose a workflow, inspect its GPU requirements and package it for a Livepeer node. Start with a local graph while network access rolls out.</p>
+<a href="#flows">Explore five pipelines ↓</a></div>
+<aside><small>GPU SIMULATOR · ONE SLOT</small><h3 id="model">Idle GPU</h3><div id="gpu"><div id="load" style="width:0"></div></div>
+<p role="status" id="state">Start a session to load a model. End it to leave the worker warm, then try another pipeline.</p>
+<button onclick="start('SD Turbo')">SD Turbo</button> <button onclick="start('FLUX')">FLUX</button> <button onclick="finish()">End session</button>
+<p>Illustration only. The bar shows slot occupancy. Active sessions block eviction. Idle workers can unload on timeout or when another pipeline needs capacity.</p>
+<a id="policy">Read the runner configuration ↗</a></aside></header>
+<section id="flows"><small>01 / REALTIME</small><h2>Find a workflow</h2>
+<p>Each ZIP includes a ComfyUI API graph, a portable manifest and its node snapshot where applicable. Memory figures are planning estimates. Install the models, node revisions and engines specified in each manifest before running locally. All five require compute capability 8.6 or higher. Live sessions accept parameters and presets, not arbitrary graph uploads.</p>
+<label>GPU memory <select id="memory"><option value="99999">All sizes</option><option value="8192">8 GiB</option><option value="12288">12 GiB</option><option value="16384">16 GiB</option><option value="24576">24 GiB</option></select></label>
+<div class="grid" id="cards"></div></section>
+<section id="packs"><small>02 / NODE PACKS</small><h2>Package your own pipeline</h2>
+<p>Keep reusable processing nodes in <a href="https://github.com/livepeer/ComfyUI-Stream-Pack/tree/6a305c4d86aa0176e4818b6534c12f1b8f11006e/stream_pack">ComfyUI Stream Pack</a>. Start with the <a id="ffmpeg">FFmpeg graphs</a> for batch and live examples. Pin the node pack commit in your manifest, bind graph inputs to named parameters and record model assets and memory requirements.</p>
+<a id="contract">Pipeline manifest schema ↗</a></section>
+<section id="api"><small>03 / RUNNER CONTRACTS</small><h2>Inspect an OpenAPI document</h2>
+<p>These paths belong to individual runners. A published schema describes the request format. Check gateway support separately before sending a request.</p>
+<label>Application <select id="app"></select></label>
+<pre id="paths"></pre><a id="schema" download>Download OpenAPI JSON</a> · <a id="release">Original release</a> · <a href="schemas/manifest.json">Model manifest</a>
+<h3>Desktop integration preview</h3>
+<p><a href="https://github.com/eliteprox/livepeer-ai-nodes/blob/codex/gateway-forms/docs/gateway.md">Set up the ComfyUI gateway node ↗</a> · <a href="https://github.com/eliteprox/livepeer-ai-nodes/pull/4">Review the draft</a></p>
+<p>Use the <a href="https://github.com/NE-Build-Track/inference-gateway">inference gateway</a> from a trusted client. Set GATEWAY to its HTTPS origin and choose a chat-capable model returned for your key. Keep the key out of browser code.</p>
+<pre>curl -fsS "$GATEWAY/v1/models" \
+  -H "Authorization: Bearer $INFERENCE_KEY"
+
+curl -fsS "$GATEWAY/v1/chat/completions" \
+  -H "Authorization: Bearer $INFERENCE_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"REPLACE_WITH_CHAT_MODEL","messages":[{"role":"user","content":"Hello"}]}'</pre>
+<p>ComfyPeer-style remote workflow selection is planned. It depends on gateway routing and trusted discovery of each runner’s <code>openapi_url</code>. This preview sends no inference requests.</p></section>
+<footer>ComfyStream.org · Preview b372d09 <a href="https://github.com/eliteprox/comfystream">GitHub ↗</a></footer>
+<script src="routes.js"></script>
+<script src="hub.js"></script>
+</html>
