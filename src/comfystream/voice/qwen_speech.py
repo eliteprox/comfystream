@@ -11,8 +11,9 @@ SPEAKER = "serena"
 class QwenSpeech:
     name = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, device: str = "cuda:0"):
         self.path = path
+        self.device = device
         self.model = None
         self.lock = asyncio.Lock()
 
@@ -21,7 +22,7 @@ class QwenSpeech:
         from qwen_tts import Qwen3TTSModel
 
         self.model = Qwen3TTSModel.from_pretrained(
-            self.path, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
+            self.path, device_map=self.device, dtype=torch.bfloat16, attn_implementation="sdpa"
         )
 
     def voices(self):

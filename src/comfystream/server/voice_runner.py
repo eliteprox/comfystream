@@ -817,11 +817,16 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--llm-url", default=env("VOICE_LLM_URL", "http://127.0.0.1:8000/v1"), help="OpenAI-compatible base URL.")
     parser.add_argument("--llm-model", default=env("VOICE_LLM_MODEL", ""))
     parser.add_argument("--stt-model", default=env("VOICE_STT_MODEL", "large-v3-turbo"))
-    parser.add_argument("--stt-device", default=env("VOICE_STT_DEVICE", "cuda"))
+    parser.add_argument("--stt-device", default=env("VOICE_STT_DEVICE", "cuda"), help="cpu, cuda or cuda:N.")
     parser.add_argument("--stt-compute-type", default=env("VOICE_STT_COMPUTE_TYPE", "float16"))
     parser.add_argument("--tts-model", default=env("VOICE_TTS_MODEL", "/workspace/models/kokoro/kokoro-v1.0.onnx"))
     parser.add_argument("--tts-voices", default=env("VOICE_TTS_VOICES", "/workspace/models/kokoro/voices-v1.0.bin"))
     parser.add_argument("--tts-device", choices=("cpu", "cuda"), default=env("VOICE_TTS_DEVICE", "cpu"))
+    parser.add_argument(
+        "--qwen-tts-device",
+        default=env("VOICE_QWEN_TTS_DEVICE", "cuda:0"),
+        help="Torch device for Qwen3 TTS (VOICE_QWEN_TTS_PATH), e.g. cuda:1 to keep it off the STT GPU.",
+    )
     parser.add_argument("--voice", default=env("VOICE_DEFAULT_VOICE", "alloy"))
     parser.add_argument("--instructions", default=env("VOICE_INSTRUCTIONS", DEFAULT_INSTRUCTIONS))
     parser.add_argument("--skip-warmup", action="store_true")
@@ -844,7 +849,7 @@ def main() -> None:
     stt = FasterWhisperSTT(args.stt_model, device=args.stt_device, compute_type=args.stt_compute_type)
     if qwen_path := os.environ.get("VOICE_QWEN_TTS_PATH"):
         from comfystream.voice.qwen_speech import QwenSpeech
-        tts = QwenSpeech(qwen_path)
+        tts = QwenSpeech(qwen_path, device=args.qwen_tts_device)
     else:
         tts = KokoroTTS(args.tts_model, args.tts_voices, device=args.tts_device)
     llm = OpenAICompatibleChat(args.llm_url, args.llm_model, api_key=os.environ.get("VOICE_LLM_API_KEY", ""))

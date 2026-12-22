@@ -125,9 +125,12 @@ class FasterWhisperSTT:
     def load(self) -> None:
         from faster_whisper import WhisperModel
 
+        # CTranslate2 takes the GPU as a separate index: "cuda:1" -> ("cuda", 1).
+        device, _, index = self._device.partition(":")
         self._model = WhisperModel(
             self._model_id,
-            device=self._device,
+            device=device,
+            device_index=int(index or 0),
             compute_type=self._compute_type,
         )
 
