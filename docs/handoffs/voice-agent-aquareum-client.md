@@ -1,5 +1,12 @@
 # Handoff: a voice-call client for `live/voice-agent` in aquareum/livepeer
 
+> **Update, 15 December 2026.** The runner now speaks OpenAI's current Realtime API as well as the
+> retired beta this document describes. Everything below still works: `POST /session` sets up a beta
+> call. For new code, use `POST /realtime/client_secrets` and the current names
+> (`response.output_audio_transcript.delta`, nested `audio` settings), in `docs/voice-agent.md`.
+> With them, `semantic_vad`, G.711 and token usage are available. The deployed runner has this only
+> once its image is rebuilt.
+
 For the agent who will build voice calls into
 [aquareum/livepeer](https://github.com/aquareum/livepeer) (surveyed at `9a691da`,
 8 December 2026) on top of the ComfyStream voice runner. Read this whole file,
@@ -20,7 +27,7 @@ Kokoro TTS, with server VAD and barge-in.
 | Item | Where |
 | --- | --- |
 | Runner code | `eliteprox/comfystream`, branch `feat/voice-agent-runner` (`src/comfystream/server/voice_runner.py`, `src/comfystream/voice/`) |
-| Protocol reference | `docs/voice-agent.md` (routes, events, transports, keepalive) |
+| Protocol reference | `docs/voice-agent.md` (routes, transports, keepalive). Events and their fields: `src/comfystream/openapi/voice.py`, or `GET /openapi.json` on a runner that has it |
 | Engine sessions | `NE-Build-Track/livepeer-builder-core`, branch **`releases/m4`** (at `4e5fbce5`, 8 December 2026): `POST /v1/sessions`, the session proxy, the WebSocket relay, the engine-held keepalive (ISS-27, D70) |
 | Working reference client | `eliteprox/comfystream-voice-ui` (private; ask the owner): reserves with livepeer-gateway directly, relays SDP, browser page with WebRTC, client tools, transcripts and barge-in. It predates engine sessions; use it for the browser side only |
 | Live runner | Orchestrator `https://ai1.eliteencoder.net:8936`, **already in aquareum's `deploy/config/discovery.toml`**. App `live/voice-agent`, capacity 1, RTX 3090 Ti, priced per second (about $0.000001 an hour), metadata `"keepalive": "/healthz"` |
@@ -47,8 +54,8 @@ Paths are relative to the session's app. Through the engine that is
 | `GET /healthz` | The keepalive path, declared in the runner's metadata. The engine uses it on its own (§4). |
 | `DELETE /realtime/{session}` | Hang up. Not needed with the engine: close the engine session instead. |
 
-Events are OpenAI's (the list is in `docs/voice-agent.md`). Tools run **on the
-client**: read `function_call` items in `response.done`, send
+Events are OpenAI's (listed in the `CLIENT_EVENTS` and `SERVER_EVENTS` tables of
+`src/comfystream/openapi/voice.py`). Tools run **on the client**: read `function_call` items in `response.done`, send
 `conversation.item.create {type: "function_call_output", call_id, output}`, then
 `response.create`.
 

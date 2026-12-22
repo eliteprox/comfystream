@@ -3,14 +3,17 @@ import asyncio
 
 import numpy as np
 
-from .engines import resample_to_output
+from .engines import KOKORO_VOICES, resample_to_output
+
+SPEAKER = "serena"
 
 
 class QwenSpeech:
     name = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, device: str = "cuda:0"):
         self.path = path
+        self.device = device
         self.model = None
         self.lock = asyncio.Lock()
 
@@ -19,16 +22,17 @@ class QwenSpeech:
         from qwen_tts import Qwen3TTSModel
 
         self.model = Qwen3TTSModel.from_pretrained(
-            self.path, device_map="cuda:0", dtype=torch.bfloat16, attn_implementation="sdpa"
+            self.path, device_map=self.device, dtype=torch.bfloat16, attn_implementation="sdpa"
         )
 
     def voices(self):
-        return ["alloy", "serena"]
+        # One speaker. It answers to OpenAI's voice names so that a client's default works.
+        return sorted({*KOKORO_VOICES, SPEAKER})
 
     def resolve_voice(self, voice):
         if voice.lower() not in self.voices():
             raise ValueError(f"Unsupported voice: {voice}")
-        return "serena"
+        return SPEAKER
 
     async def synthesize(self, text, voice, speed=1.0):
         speaker = self.resolve_voice(voice)

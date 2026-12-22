@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import base64
 import binascii
-import copy
 import hashlib
 import json
 import os
@@ -21,33 +20,31 @@ from aiohttp import web
 from jsonschema import ValidationError
 
 from comfystream.capability_client import CapabilityClient, CapacityUnavailable
+from comfystream.openapi.catalog import PATHS, VERSION, catalog_document
+from comfystream.openapi.common import openapi_link
 
+REQUIRED = {"app", "runner_id", "price"}
 DEFAULT_CAPABILITIES = ("flux-image", "birefnet", "whisper", "ace-music", "triposr")
-# Catalog operation, HTTP path, registry profile, registry operationId.
-# Paths match the profile defaults, so the envelope does not repeat them.
+# Catalog operation, registry profile, registry operationId. The operations' paths match the
+# profile defaults, so the envelope does not repeat them.
 PROFILES = {
     "images_generations": (
-        "/v1/images/generations",
         "openai.images.v1",
         "images",
     ),
     "audio_transcriptions": (
-        "/v1/audio/transcriptions",
         "openai.transcriptions.v1",
         "transcriptions",
     ),
     "image_transformations": (
-        "/v1/image-transformations",
         "comfystream.image-transformations.v1",
         "image_transformations",
     ),
     "music_generations": (
-        "/v1/music/generations",
         "comfystream.music.v1",
         "music_generations",
     ),
     "meshes_generations": (
-        "/v1/meshes/generations",
         "comfystream.meshes.v1",
         "meshes_generations",
     ),
@@ -77,7 +74,9 @@ def declarations(client, config):
         raise ValueError("A shared capacity identity is required")
     result = {}
     for name, settings in config["models"].items():
-        if name not in DEFAULT_CAPABILITIES or set(settings) != {"app", "runner_id", "price"}:
+        if name not in DEFAULT_CAPABILITIES or not (
+            REQUIRED <= set(settings) <= REQUIRED | {"openapi_url"}
+        ):
             raise ValueError("Unsupported model deployment")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", settings["runner_id"]):
             raise ValueError("Invalid runner identity")
@@ -86,9 +85,10 @@ def declarations(client, config):
         price = Decimal(str(settings["price"]))
         if not price.is_finite() or price <= 0:
             raise ValueError("An explicit positive fixed price is required")
+        openapi_link(settings.get("openapi_url", ""))  # refuses a bad address
         spec = client.catalog[name]
         operation = spec.document["operation"]
-        path, profile, endpoint = PROFILES[operation]
+        path, (profile, endpoint) = PATHS[operation], PROFILES[operation]
         source = spec.document["model"]["source"]
         model = {"name": source, "source": "hf:" + source}
         revision = spec.document["model"].get("revision")
@@ -143,6 +143,7 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
                     unit="fixed",
                     metadata=metadata,
                     version="inference.runner.v2",
+                    **openapi_link(settings.get("openapi_url", "")),
                 )
                 registrations.append(registration)
             yield
@@ -318,109 +319,30 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
 
     app.router.add_get("/healthz", health)
 
+    documents = {
+        name: catalog_document(name, spec.document) for name, (_, spec, _, _) in entries.items()
+    }
+
+    def app_openapi(name):
+        async def describe(request):
+            return web.json_response(documents[name])
+
+        return describe
+
+    for name in documents:
+        app.router.add_get(f"/catalog/{name}/openapi.json", app_openapi(name))
+
     async def openapi(request):
-        paths = {}
-        for name, (_, spec, path, _) in entries.items():
-            schema = copy.deepcopy(spec.document["input_schema"])
-            schema["properties"]["model"] = {
-                "type": "string",
-                "const": spec.document["model"]["source"],
-            }
-            schema["required"].append("model")
-            if name == "whisper":
-                schema["properties"].pop("audio")
-                schema["required"].remove("audio")
-                schema["required"].append("file")
-                schema["properties"]["file"] = {"type": "string", "format": "binary"}
-                schema["properties"]["response_format"] = {"const": "json", "type": "string"}
-                mime = "multipart/form-data"
-                response_schema = {
-                    "type": "object",
-                    "required": ["text"],
-                    "properties": {"text": {"type": "string"}},
-                }
-            else:
-                mime = "application/json"
-                response_schema = {
-                    "type": "object",
-                    "required": ["created", "data"],
-                    "properties": {
-                        "created": {"type": "integer"},
-                        "model": {"type": "string"},
-                        "data": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": ["b64_json"],
-                                "properties": {
-                                    "b64_json": {"type": "string", "contentEncoding": "base64"},
-                                    "media_type": {"type": "string"},
-                                },
-                            },
-                        },
-                    },
-                }
-                if "image" in schema["properties"]:
-                    schema["properties"]["image"]["description"] = (
-                        "Inline data URL with base64 encoded image; paths and remote URLs are rejected."
-                    )
-            if name == "flux-image":
-                schema["properties"].update(
-                    {
-                        "size": {"type": "string", "pattern": "^[0-9]+x[0-9]+$"},
-                        "n": {"type": "integer", "const": 1},
-                        "response_format": {"type": "string", "const": "b64_json"},
-                    }
-                )
-            error = {
-                "description": "Request, capacity or execution failure",
-                "content": {
-                    "application/json": {
-                        "schema": {
-                            "type": "object",
-                            "required": ["error"],
-                            "properties": {
-                                "error": {
-                                    "type": "object",
-                                    "required": ["type", "message"],
-                                    "properties": {
-                                        "type": {"type": "string"},
-                                        "message": {"type": "string"},
-                                    },
-                                }
-                            },
-                        }
-                    }
-                },
-            }
-            request_content = {mime: {"schema": schema}}
-            if name == "whisper":
-                inline_schema = copy.deepcopy(schema)
-                inline_schema["properties"]["file"] = {
-                    "type": "string",
-                    "pattern": r"^data:[^,]+;base64,",
-                    "description": "Inline base64 audio data URL. Remote URLs and filesystem paths are rejected.",
-                }
-                request_content["application/json"] = {"schema": inline_schema}
-            paths["/catalog/" + name + path] = {
-                "post": {
-                    "operationId": name,
-                    "description": spec.document["description"],
-                    "requestBody": {"required": True, "content": request_content},
-                    "responses": {
-                        "200": {
-                            "description": "Completed model response",
-                            "content": {"application/json": {"schema": response_schema}},
-                        },
-                        **{str(status): error for status in (400, 413, 415, 502, 503, 504)},
-                    },
-                }
-            }
+        """Every app in one document, at the paths this process serves them on."""
         return web.json_response(
             {
                 "openapi": "3.1.0",
-                "info": {"title": "ComfyStream synchronous catalog", "version": "2.0.0"},
-                "paths": paths,
+                "info": {"title": "ComfyStream synchronous catalog", "version": VERSION},
+                "paths": {
+                    f"/catalog/{name}{path}": item
+                    for name, one in documents.items()
+                    for path, item in one["paths"].items()
+                },
             }
         )
 
