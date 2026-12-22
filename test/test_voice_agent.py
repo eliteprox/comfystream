@@ -917,3 +917,14 @@ def test_playback_events_name_the_reply_that_speaks():
         assert started["response_id"] == events[0]["response"]["id"]
 
     asyncio.run(run())
+
+
+def test_kokoro_device_picks_the_gpu():
+    from comfystream.voice.engines import onnx_providers
+
+    assert onnx_providers("cpu") == ["CPUExecutionProvider"]
+    assert onnx_providers("cuda") == [("CUDAExecutionProvider", {"device_id": 0}), "CPUExecutionProvider"]
+    assert onnx_providers("cuda:1") == [("CUDAExecutionProvider", {"device_id": 1}), "CPUExecutionProvider"]
+    for bad in ("gpu", "cuda:x", "cpu:1", "cuda:"):
+        with pytest.raises(ValueError):
+            onnx_providers(bad)

@@ -821,7 +821,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--stt-compute-type", default=env("VOICE_STT_COMPUTE_TYPE", "float16"))
     parser.add_argument("--tts-model", default=env("VOICE_TTS_MODEL", "/workspace/models/kokoro/kokoro-v1.0.onnx"))
     parser.add_argument("--tts-voices", default=env("VOICE_TTS_VOICES", "/workspace/models/kokoro/voices-v1.0.bin"))
-    parser.add_argument("--tts-device", choices=("cpu", "cuda"), default=env("VOICE_TTS_DEVICE", "cpu"))
+    parser.add_argument("--tts-device", default=env("VOICE_TTS_DEVICE", "cpu"), help="Kokoro device: cpu, cuda or cuda:N.")
     parser.add_argument(
         "--qwen-tts-device",
         default=env("VOICE_QWEN_TTS_DEVICE", "cuda:0"),

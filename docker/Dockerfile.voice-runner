@@ -4,6 +4,11 @@
 # faster-whisper (CTranslate2, CUDA 12 + cuDNN 9), onnxruntime and the pinned
 # livepeer-gateway fork. Adds Kokoro TTS and the voice package.
 #
+# kokoro-onnx depends on the CPU-only onnxruntime wheel, which installs into the
+# same package directory as the base image's onnxruntime-gpu and hides its CUDA
+# provider. The build removes it and reinstalls the base's onnxruntime-gpu so
+# Kokoro can run on a GPU (VOICE_TTS_DEVICE=cuda:N).
+#
 #   docker compose -f docker-compose.voice-runner.yml up -d --build
 ARG BASE_IMAGE=comfystream-live:d90eae9
 FROM ${BASE_IMAGE}
@@ -16,6 +21,10 @@ ARG KOKORO_VOICES_SHA256=bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c
 RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && conda activate comfystream \
   && uv pip install --python "$CONDA_PREFIX/bin/python" "kokoro-onnx==${KOKORO_ONNX_VERSION}" \
+  && ORT_GPU="$(python -c "import importlib.metadata as m; print(m.version(\"onnxruntime-gpu\"))")" \
+  && uv pip uninstall --python "$CONDA_PREFIX/bin/python" onnxruntime \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" --reinstall --no-deps "onnxruntime-gpu==${ORT_GPU}" \
+  && python -c "import onnxruntime as o; assert \"CUDAExecutionProvider\" in o.get_available_providers(), o.get_available_providers()" \
   && mkdir -p /workspace/models/kokoro \
   && wget -q -O /workspace/models/kokoro/kokoro-v1.0.onnx "${KOKORO_RELEASE}/kokoro-v1.0.onnx" \
   && wget -q -O /workspace/models/kokoro/voices-v1.0.bin "${KOKORO_RELEASE}/voices-v1.0.bin" \

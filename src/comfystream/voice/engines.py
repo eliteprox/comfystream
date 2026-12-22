@@ -27,6 +27,16 @@ ONNX_PROVIDERS = {
     "cpu": ["CPUExecutionProvider"],
     "cuda": ["CUDAExecutionProvider", "CPUExecutionProvider"],
 }
+
+
+def onnx_providers(device: str) -> list[Any]:
+    """onnxruntime providers for "cpu", "cuda" or "cuda:N" (the Nth visible GPU)."""
+    kind, sep, index = device.partition(":")
+    if kind not in ONNX_PROVIDERS or (sep and (kind != "cuda" or not index.isdigit())):
+        raise ValueError(f"tts device must be cpu, cuda or cuda:N, not {device!r}")
+    if kind == "cuda":
+        return [("CUDAExecutionProvider", {"device_id": int(index or 0)}), "CPUExecutionProvider"]
+    return list(ONNX_PROVIDERS[kind])
 # OpenAI Realtime voice names mapped onto Kokoro v1.0 voices. Kokoro voice ids
 # (af_heart, bm_george, ...) are accepted directly as well.
 KOKORO_VOICES = {
@@ -160,13 +170,12 @@ class KokoroTTS:
     """
 
     def __init__(self, model_path: str, voices_path: str, lang: str = "en-us", device: str = "cpu"):
-        if device not in ONNX_PROVIDERS:
-            raise ValueError(f"tts device must be one of {sorted(ONNX_PROVIDERS)}")
         self.name = "kokoro-v1.0"
         self._model_path = model_path
         self._voices_path = voices_path
         self._lang = lang
-        self._providers = ONNX_PROVIDERS[device]
+        self._device = device
+        self._providers = onnx_providers(device)
         self._kokoro: Any = None
         self._voices: list[str] = []
         self._lock = asyncio.Lock()
@@ -179,6 +188,13 @@ class KokoroTTS:
             if not Path(path).is_file():
                 raise FileNotFoundError(f"Kokoro file not found: {path}")
         session = onnxruntime.InferenceSession(self._model_path, providers=self._providers)
+        # onnxruntime falls back to the CPU without a word when CUDA is missing (for
+        # example the CPU-only wheel shadowing onnxruntime-gpu); refuse that instead.
+        if self._device.startswith("cuda") and "CUDAExecutionProvider" not in session.get_providers():
+            raise RuntimeError(
+                f"Kokoro asked for {self._device} but onnxruntime has no CUDA provider "
+                f"(available: {onnxruntime.get_available_providers()})"
+            )
         self._kokoro = Kokoro.from_session(session, self._voices_path)
         self._voices = sorted(self._kokoro.get_voices())
 
