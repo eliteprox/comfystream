@@ -100,8 +100,12 @@ def render(config):
         "triposr": "image-to-3d",
     }
     for capability, model in config["models"].items():
-        if set(model) != {"app", "runner_id", "price"}:
-            raise ValueError("Model fields must be app, runner_id, price")
+        if set(model) - {"openapi_url"} != {"app", "runner_id", "price"}:
+            raise ValueError(
+                "Model fields must be app, runner_id, price and optionally openapi_url"
+            )
+        if not str(model.get("openapi_url", "https://")).startswith("https://"):
+            raise ValueError("A model's openapi_url must be a public https address")
         for key in ("app", "runner_id"):
             if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", model[key]):
                 raise ValueError(f"Invalid model {key}")

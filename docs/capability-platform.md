@@ -112,7 +112,8 @@ source, registry, base, and output image identities. It does not copy model cach
 wallets, credentials, or unrelated untracked handovers. Live builds using the legacy
 conda base pass `--venv /workspace/miniconda3/envs/comfystream` and
 `--uv-bin /workspace/miniconda3/envs/comfystream/bin/uv`. The supported build roles
-are `catalog`, `live`, `ffmpeg`, and the existing caller-stamped `swarm` publisher.
+are `catalog` ([its deployment](deploy-catalog.md)), `live`, `ffmpeg`, `voice`
+([its deployment](deploy-voice-agent.md)), and the existing caller-stamped `swarm` publisher.
 The headless setup retains inference plugins, disables the legacy Manager startup
 logger, fixes the OpenCV loader conflict, and prevents a custom-node directory
 from shadowing the installed Python package. FFmpeg is explicitly CPU-only.

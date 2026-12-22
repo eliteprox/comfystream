@@ -8,11 +8,13 @@ import base64
 import binascii
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
 import tempfile
 import time
+import traceback
 from decimal import Decimal
 from pathlib import Path
 
@@ -22,6 +24,8 @@ from jsonschema import ValidationError
 from comfystream.capability_client import CapabilityClient, CapacityUnavailable
 from comfystream.openapi.catalog import PATHS, VERSION, catalog_document
 from comfystream.openapi.common import openapi_link
+
+log = logging.getLogger("comfystream.catalog")
 
 REQUIRED = {"app", "runner_id", "price"}
 DEFAULT_CAPABILITIES = ("flux-image", "birefnet", "whisper", "ace-music", "triposr")
@@ -49,6 +53,30 @@ PROFILES = {
         "meshes_generations",
     ),
 }
+
+
+class ModelFailed(RuntimeError):
+    """The model failed on a request that had passed every check: never the caller's fault."""
+
+
+def failed_at(error):
+    """Where an error was raised, in the worker when it came from there. Never its text."""
+    worker = error.__cause__
+    trace = str(worker) if worker else "".join(traceback.format_tb(error.__traceback__))
+    frames = re.findall(r'^  File "(.+)", line (\d+)', trace, re.MULTILINE)
+    return ":".join(frames[-1]) if frames else "unknown"
+
+
+async def run_model(client, name, inputs):
+    """Run an accepted request, so that no error in it can pass for a refused one."""
+    try:
+        return await client.execute(name, inputs, timeout=600)
+    except (CapacityUnavailable, TimeoutError):
+        raise
+    except Exception as error:
+        # An error's text can quote the request, which is customer data.
+        log.error("%s failed: %s at %s", name, type(error).__name__, failed_at(error))
+        raise ModelFailed(name) from error
 
 
 def deployment_revision(image, profile, model):
@@ -239,7 +267,7 @@ def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=
                             raise ValueError()
                         inputs.update(width=int(width), height=int(height))
                 spec.validate(inputs)
-                result = await client.execute(name, inputs, timeout=600)
+                result = await run_model(client, name, inputs)
                 artifacts = []
                 for artifact in result.get("artifacts", []):
                     path = Path(artifact["path"]).resolve()

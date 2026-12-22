@@ -199,12 +199,9 @@ pip install -e ".[voice,live-runner]"
 python -m comfystream.server.voice_runner --orchestrator "" \
   --llm-url http://127.0.0.1:8000/v1 --llm-model Qwen/Qwen2.5-7B-Instruct \
   --tts-model kokoro-v1.0.onnx --tts-voices voices-v1.0.bin
-
-# Docker, registered with the orchestrator:
-docker compose -f docker-compose.live-runner.yml build
-LIVEPEER_ORCH_SECRET=... \
-  docker compose -f docker-compose.voice-runner.yml up -d --build
 ```
+
+In Docker, registered with an orchestrator: [Deploy the voice agent](deploy-voice-agent.md).
 
 ## Advertise the OpenAPI document
 
@@ -216,9 +213,10 @@ call. The runner listens on loopback, so the address has to be a published copy:
    tag. The `Publish OpenAPI documents` workflow makes a release of that name with one file for
    each app: `voice-agent.openapi.json` and one for each catalog model. The published voice
    document lists no voices, because they depend on the deployment; `GET /status` has them.
-2. Set `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
-   `openapi_url` on a model in the [catalog deployment](capability-platform.md). The address must
-   be https.
+2. The voice compose file takes the address from `VOICE_REVISION`. Elsewhere set
+   `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that release, or
+   `openapi_url` on a model in the catalog runner's deployment file, which
+   [its deployment](deploy-catalog.md) does for you. The address must be https.
 3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
    stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
 
@@ -226,11 +224,13 @@ call. The runner listens on loopback, so the address has to be a published copy:
 
 ## The shared LLM
 
-The compose file runs one vLLM server, `voice-llm` (Qwen2.5-7B), with two users:
+The compose file's `local-llm` profile runs one vLLM server, `voice-llm` (Qwen2.5-7B), with
+two possible users:
 
 - **The voice agent** calls it directly at `http://127.0.0.1:8000/v1`. These calls
   stay on the host and cost nothing on the network.
-- **The network** reaches it as the app `chat`, through the orchestrator, at a
+- **The network**, with the profile `network-chat` and the orchestrator on the same host,
+  reaches it as the app `chat`, through the orchestrator, at a
   fixed price per reply. `voice-llm-register` registers it like the other runners,
   so the orchestrator needs no configuration file or restart, only `127.0.0.1` in
   its `RunnerGrants`. The app is listed while `voice-llm-ready`, the live runner
