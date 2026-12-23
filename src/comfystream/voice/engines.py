@@ -8,8 +8,10 @@ session logic.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Protocol
@@ -167,6 +169,11 @@ class KokoroTTS:
 
     Providers are explicit: onnxruntime-gpu would otherwise try TensorRT first
     and build an engine on the first sentence.
+
+    Every call runs on one dedicated thread. With faster-whisper transcribing on
+    another GPU at the same time, onnxruntime's CUDA provider intermittently
+    failed its first run on a fresh pool thread with "CUDA failure 400: invalid
+    resource handle" (cudaEventRecord), which happens on every barge-in.
     """
 
     def __init__(self, model_path: str, voices_path: str, lang: str = "en-us", device: str = "cpu"):
@@ -179,6 +186,7 @@ class KokoroTTS:
         self._kokoro: Any = None
         self._voices: list[str] = []
         self._lock = asyncio.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="kokoro")
 
     def load(self) -> None:
         import onnxruntime
@@ -197,6 +205,8 @@ class KokoroTTS:
             )
         self._kokoro = Kokoro.from_session(session, self._voices_path)
         self._voices = sorted(self._kokoro.get_voices())
+        # Warm the dedicated thread so its first real sentence is not its first run.
+        self._executor.submit(self._kokoro.create, "Ready.", voice=self._voices[0], lang=self._lang).result()
 
     def voices(self) -> list[str]:
         return sorted({*KOKORO_VOICES, *self._voices})
@@ -212,8 +222,9 @@ class KokoroTTS:
             raise RuntimeError("text-to-speech model is not loaded")
         resolved = self.resolve_voice(voice)
         async with self._lock:
-            samples, sample_rate = await asyncio.to_thread(
-                self._kokoro.create, text, voice=resolved, speed=speed, lang=self._lang
+            samples, sample_rate = await asyncio.get_running_loop().run_in_executor(
+                self._executor,
+                functools.partial(self._kokoro.create, text, voice=resolved, speed=speed, lang=self._lang),
             )
         return resample_to_output(np.asarray(samples, dtype=np.float32), int(sample_rate))
 
