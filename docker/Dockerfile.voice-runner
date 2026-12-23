@@ -4,24 +4,37 @@
 # faster-whisper (CTranslate2, CUDA 12 + cuDNN 9), onnxruntime and the pinned
 # livepeer-gateway fork. Adds Kokoro TTS and the voice package.
 #
+# kokoro-onnx depends on the CPU-only onnxruntime wheel, which installs into the
+# same package directory as the base image's onnxruntime-gpu and hides its CUDA
+# provider. The build removes it and reinstalls the base's onnxruntime-gpu so
+# Kokoro can run on a GPU (VOICE_TTS_DEVICE=cuda:N).
+#
 #   docker compose -f docker-compose.voice-runner.yml up -d --build
 ARG BASE_IMAGE=comfystream-live:d90eae9
 FROM ${BASE_IMAGE}
 
 ARG KOKORO_ONNX_VERSION=0.6.1
+# The runner registers with openapi_url, which this livepeer-gateway fork commit
+# has and the base image's older pin does not.
+ARG LIVEPEER_GATEWAY_REF=ae3cb995d0c76ce04578841ac7bb066eb496541b
 ARG KOKORO_RELEASE=https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0
 ARG KOKORO_MODEL_SHA256=7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5
 ARG KOKORO_VOICES_SHA256=bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
 
 RUN /bin/bash -lc 'source /workspace/miniconda3/etc/profile.d/conda.sh \
   && conda activate comfystream \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" "livepeer-gateway @ git+https://github.com/eliteprox/livepeer-python-gateway.git@${LIVEPEER_GATEWAY_REF}" \
   && uv pip install --python "$CONDA_PREFIX/bin/python" "kokoro-onnx==${KOKORO_ONNX_VERSION}" \
+  && ORT_GPU="$(python -c "import importlib.metadata as m; print(m.version(\"onnxruntime-gpu\"))")" \
+  && uv pip uninstall --python "$CONDA_PREFIX/bin/python" onnxruntime \
+  && uv pip install --python "$CONDA_PREFIX/bin/python" --reinstall --no-deps "onnxruntime-gpu==${ORT_GPU}" \
+  && python -c "import onnxruntime as o; assert \"CUDAExecutionProvider\" in o.get_available_providers(), o.get_available_providers()" \
   && mkdir -p /workspace/models/kokoro \
   && wget -q -O /workspace/models/kokoro/kokoro-v1.0.onnx "${KOKORO_RELEASE}/kokoro-v1.0.onnx" \
   && wget -q -O /workspace/models/kokoro/voices-v1.0.bin "${KOKORO_RELEASE}/voices-v1.0.bin" \
   && echo "${KOKORO_MODEL_SHA256}  /workspace/models/kokoro/kokoro-v1.0.onnx" | sha256sum -c - \
   && echo "${KOKORO_VOICES_SHA256}  /workspace/models/kokoro/voices-v1.0.bin" | sha256sum -c - \
-  && python -c "import aiortc, faster_whisper, kokoro_onnx, livepeer_gateway"'
+  && python -c "import aiortc, faster_whisper, kokoro_onnx, inspect; from livepeer_gateway.live_runner import register_runner; assert \"openapi_url\" in inspect.signature(register_runner).parameters"'
 
 # Base images install comfystream at different roots (/workspace/comfystream/src
 # or /opt/migration-source/src), so place the new modules next to whichever

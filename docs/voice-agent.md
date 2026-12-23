@@ -186,7 +186,7 @@ edge. The conversation itself only knows the current API. New clients use
 | --- | --- | --- |
 | STT | faster-whisper `large-v3-turbo`, CUDA fp16 | `--stt-model`, `--stt-device` (`cpu`, `cuda` or `cuda:N`), `--stt-compute-type` |
 | LLM | any OpenAI-compatible `/v1/chat/completions` (streamed, tools) | `--llm-url`, `--llm-model` (required), `VOICE_LLM_API_KEY` |
-| TTS | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly. `VOICE_QWEN_TTS_PATH` uses Qwen3 instead, whose one speaker answers to every OpenAI name | `--tts-model`, `--tts-voices`, `--voice`, `--qwen-tts-device` (`VOICE_QWEN_TTS_DEVICE`, default `cuda:0`) |
+| TTS | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly. `VOICE_QWEN_TTS_PATH` uses Qwen3 instead, whose one speaker answers to every OpenAI name | `--tts-model`, `--tts-voices`, `--voice`, `--tts-device` (Kokoro: `cpu`, `cuda` or `cuda:N`), `--qwen-tts-device` (`VOICE_QWEN_TTS_DEVICE`, default `cuda:0`) |
 
 Tool calling needs a model and server that support it. For example, vLLM with
 Qwen2.5 needs `--enable-auto-tool-choice --tool-call-parser hermes`.
