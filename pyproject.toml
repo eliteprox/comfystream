@@ -57,6 +57,7 @@ comfystream-provision = "comfystream.pipelines.provision:main"
 comfystream-fit = "comfystream.pipelines.fit:main"
 comfystream-pipeline-init = "comfystream.pipelines.init:main"
 comfystream-pipeline-index = "comfystream.pipelines.index:main"
+comfystream-combined-runner = "comfystream.server.combined_runner:main"
 
 [tool.setuptools.package-data]
 comfystream = ["assets/**/*.json", "assets/**/*.yaml", "assets/**/*.yml"]

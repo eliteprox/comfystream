@@ -16,6 +16,7 @@ import numpy as np
 
 from comfystream.ffmpeg.workflows import live_filter
 from comfystream.pipeline import Pipeline
+from comfystream.realtime.comfy_backend import excluded_custom_nodes
 from comfystream.realtime.params import ParamError
 from comfystream.realtime.spec import RealtimePipelineSpec
 
@@ -68,7 +69,7 @@ class FfmpegWorkflowBackend:
             gpu_only=False,
             cpu=True,
             preview_method="none",
-            blacklist_custom_nodes=["ComfyUI-Manager"],
+            blacklist_custom_nodes=excluded_custom_nodes(),
             bootstrap_default_prompt=False,
             max_workers=1,
         )

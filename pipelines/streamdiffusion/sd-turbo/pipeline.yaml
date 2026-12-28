@@ -55,5 +55,7 @@ x-comfystream:
       prompt_nodes: ["59"]
       # The config node renders at the pipeline width/height (engines are dynamic).
       size_nodes: ["52"]
+      # The sampler gets the session id, so a new session starts on its own prompt and frames.
+      stream_id_nodes: ["59"]
       width: 512
       height: 512

@@ -21,9 +21,13 @@ RUN test ${#SOURCE_REVISION} -eq 40 \
        --constraint /opt/migration-source/requirements-linux-media.lock \
        "/opt/migration-source[capabilities,media,live-runner,ffmpeg]" \
     && "${VENV}/bin/python" /opt/migration-source/docker/configure_headless_runtime.py "${RUNNER_ROLE}" \
-    && if [ "${RUNNER_ROLE}" = live ]; then \
+    && if [ "${RUNNER_ROLE}" = live ] || [ "${RUNNER_ROLE}" = combined ]; then \
          "${VENV}/bin/python" -m comfystream.pipelines.provision \
-           /opt/migration-source/configs/realtime.yaml --only nodes; \
+           /opt/migration-source/configs/realtime.yaml --only nodes \
+         && "${UV_BIN}" pip install --python "${VENV}/bin/python" --no-deps \
+           --reinstall-package streamdiffusion \
+           -r /opt/migration-source/docker/requirements.streamdiffusion.txt \
+         && "${VENV}/bin/python" -c "from streamdiffusion.pipeline import StreamDiffusion as S; assert hasattr(S, 'reset_latent_buffer')"; \
        fi
 LABEL org.opencontainers.image.revision=${SOURCE_REVISION} \
     net.eliteencoder.registry-revision=${REGISTRY_REVISION} \
