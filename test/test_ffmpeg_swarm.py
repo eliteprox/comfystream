@@ -11,6 +11,10 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+
+pytest.importorskip("eth_account")
+pytest.importorskip("livepeer_swarm")
+
 from eth_account import Account
 from livepeer_swarm.bmt import chunk_address, pyramid
 from livepeer_swarm.frame import unpack
