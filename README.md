@@ -1,6 +1,6 @@
 # comfystream
 
-> ⚠️ **NOTICE:** Active development of this project has moved to [the Livepeer fork](https://github.com/livepeer/comfystream).
+> ⚠️ **NOTE:** This repository is the active home of ComfyStream development. The project was previously developed upstream at [livepeer/comfystream](https://github.com/livepeer/comfystream).
 
 comfystream is a package for running img2img [Comfy](https://www.comfy.org/) workflows on video streams.
 
