@@ -130,8 +130,8 @@ def test_build_clients_pins_one_client_per_gpu_with_round_robin(tmp_path):
         index = routed._assignments[name]
         assert routed._clients[index].gpu in {"GPU-a", "GPU-b"}
     # A single GPU shares the unsuffixed capacity file; several get one each.
-    assert routed._clients[0].capacity_file.name == "gpu.lock-0"
-    assert routed._clients[1].capacity_file.name == "gpu.lock-1"
+    assert routed._clients[0].capacity.path.name == "gpu.lock-0"
+    assert routed._clients[1].capacity.path.name == "gpu.lock-1"
 
 
 def test_single_gpu_keeps_the_unsuffixed_capacity_file(tmp_path):
@@ -143,7 +143,7 @@ def test_single_gpu_keeps_the_unsuffixed_capacity_file(tmp_path):
         gpus=["GPU-a"],
         client_factory=lambda **kwargs: _client(tmp_path, kwargs["gpu"], "gpu.lock"),
     )
-    assert routed._clients[0].capacity_file.name == "gpu.lock"
+    assert routed._clients[0].capacity.path.name == "gpu.lock"
 
 
 @pytest.mark.asyncio
