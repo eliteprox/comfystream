@@ -18,6 +18,10 @@ permissions:
 jobs:
   codeql:
     name: Perform CodeQL analysis
+    # Code scanning needs GitHub Code Security, which private personal repos
+    # cannot enable. Skip where it is unavailable; the job runs unchanged once
+    # the repo moves to an org (or goes public) with Code Security enabled.
+    if: ${{ !github.event.repository.private || github.event.repository.owner.type == 'Organization' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
