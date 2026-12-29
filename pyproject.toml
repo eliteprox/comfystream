@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64.0.0,<81", "wheel"]
+requires = ["setuptools>=64.0.0,<85", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,7 +10,7 @@ license = { file = "LICENSE" }
 dependencies = [
     "configargparse<1.10",
     "asyncio",
-    "setuptools>=70,<81",
+    "setuptools>=70,<85",
     "stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c",
     "comfyui @ git+https://github.com/eliteprox/forks-pip-and-uv-installable-ComfyUI.git@a178b53bde7782b46a41eb12bfbee1bfc2feb4a2",
     "aiortc",
