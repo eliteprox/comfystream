@@ -932,7 +932,7 @@ starlette==1.10.0
     # via
     #   fastapi
     #   gradio
-stream-pack @ git+https://github.com/livepeer/ComfyUI-Stream-Pack.git@6a305c4d86aa0176e4818b6534c12f1b8f11006e
+stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c
     # via comfystream (pyproject.toml)
 sympy==1.14.0
     # via torch

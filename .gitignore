@@ -28,3 +28,4 @@ opencv
 
 /deploy/voice/*.env
 /deploy/catalog/*.json
+.scannerwork/

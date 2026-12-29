@@ -26,13 +26,21 @@ from comfystream.capability_client import (
     build_clients,
     parse_gpus,
 )
-from comfystream.openapi.catalog import PATHS, VERSION, catalog_document
+from comfystream.openapi.catalog import PATHS, SPEECH_FORMATS, VERSION, catalog_document
 from comfystream.openapi.common import openapi_link
+from comfystream.server import speech_encoding
 
 log = logging.getLogger("comfystream.catalog")
 
 REQUIRED = {"app", "runner_id", "price"}
-DEFAULT_CAPABILITIES = ("flux-image", "birefnet", "whisper", "ace-music", "triposr")
+DEFAULT_CAPABILITIES = (
+    "flux-image",
+    "birefnet",
+    "whisper",
+    "ace-music",
+    "triposr",
+    "qwen-customvoice",
+)
 # Catalog operation, registry profile, registry operationId. The envelope states each path, so a
 # gateway needs no registry lookup to call it.
 PROFILES = {
@@ -43,6 +51,10 @@ PROFILES = {
     "audio_transcriptions": (
         "openai.transcriptions.v1",
         "transcriptions",
+    ),
+    "audio_speech": (
+        "openai.speech.v1",
+        "speech",
     ),
     "image_transformations": (
         "comfystream.image-transformations.v1",
@@ -146,7 +158,9 @@ def declarations(client, config):
     return result
 
 
-def mount(app: web.Application, client, config, *, orchestrator, secret, runner_url, register_fn=None):
+def mount(
+    app: web.Application, client, config, *, orchestrator, secret, runner_url, register_fn=None
+):
     """Serve the catalog routes, registrations and lifecycle inside ``app``.
 
     The combined runner mounts the catalog beside its live surface on one
@@ -291,8 +305,12 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
                 if name in {"flux-image", "birefnet"}:
                     count = inputs.pop("n", 1)
                     if (
-                        not (type(count) is int and count == 1 or
-                             request.content_type == "multipart/form-data" and count == "1")
+                        not (
+                            type(count) is int
+                            and count == 1
+                            or request.content_type == "multipart/form-data"
+                            and count == "1"
+                        )
                         or inputs.pop("response_format", "b64_json") != "b64_json"
                     ):
                         raise ValueError()
@@ -301,6 +319,16 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
                         if "width" in inputs or "height" in inputs:
                             raise ValueError()
                         inputs.update(width=int(width), height=int(height))
+                response_format = "mp3"
+                wav_bytes = b""
+                if name == "qwen-customvoice":
+                    # The caller names the format; the model always synthesizes a WAV, and the
+                    # bytes are encoded on the way out.
+                    response_format = inputs.pop("response_format", "mp3")
+                    if not isinstance(response_format, str) or response_format not in (
+                        speech_encoding.SUPPORTED
+                    ):
+                        raise ValueError()
                 spec.validate(inputs)
                 result = await run_model(client, name, inputs)
                 artifacts = []
@@ -316,6 +344,8 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
                     output_directories.add(path.parent)
                     if path.stat().st_size > 64 * 1024 * 1024:
                         raise RuntimeError("Output limit exceeded")
+                    if name == "qwen-customvoice":
+                        wav_bytes = path.read_bytes()
                     artifacts.append(
                         {
                             "b64_json": base64.b64encode(path.read_bytes()).decode(),
@@ -324,6 +354,12 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
                     )
                 if name == "whisper":
                     return web.json_response({"text": result["text"]})
+                if name == "qwen-customvoice":
+                    # The profile answers with audio bytes, not JSON.
+                    if len(artifacts) != 1:
+                        raise RuntimeError("Expected one speech artifact")
+                    encoded, ctype = speech_encoding.encode(wav_bytes, response_format)
+                    return web.Response(body=encoded, content_type=ctype)
                 if name in {"flux-image", "birefnet"}:
                     return web.json_response(
                         {
@@ -418,7 +454,15 @@ def mount(app: web.Application, client, config, *, orchestrator, secret, runner_
 
 def create_app(client, config, *, orchestrator, secret, runner_url, register_fn=None):
     app = web.Application(client_max_size=32 * 1024 * 1024)
-    mount(app, client, config, orchestrator=orchestrator, secret=secret, runner_url=runner_url, register_fn=register_fn)
+    mount(
+        app,
+        client,
+        config,
+        orchestrator=orchestrator,
+        secret=secret,
+        runner_url=runner_url,
+        register_fn=register_fn,
+    )
     return app
 
 
