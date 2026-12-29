@@ -1,13 +1,29 @@
 import base64
+import io
 import json
+import wave
 from pathlib import Path
 
 import aiohttp
+import numpy as np
 import pytest
 from aiohttp.test_utils import TestServer
 from stream_pack.catalog import load_catalog
 
+from comfystream.server import speech_encoding
 from comfystream.server.catalog_runner import DEFAULT_CAPABILITIES, create_app, declarations
+
+
+def wav_fixture(samples=1024, rate=24000) -> bytes:
+    """A short mono int16 WAV the speech encoder can read."""
+    data = (np.sin(np.linspace(0, 20 * np.pi, samples)) * 12000).astype(np.int16)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(rate)
+        wav.writeframes(data.tobytes())
+    return buffer.getvalue()
 
 
 class Client:
@@ -31,6 +47,10 @@ class Client:
             return {"text": "transcribed", "artifacts": []}
         directory = Path(self.output_dir) / "request_fixture"
         directory.mkdir()
+        if name == "qwen-customvoice":
+            path = directory / "result.wav"
+            path.write_bytes(wav_fixture())
+            return {"artifacts": [{"path": str(path), "media_type": "audio/wav"}]}
         path = directory / "result.png"
         path.write_bytes(b"image fixture")
         return {"artifacts": [{"path": str(path), "media_type": "image/png"}]}
@@ -79,24 +99,23 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
         register_fn=register,
     )
     async with TestServer(app) as server:
-        assert len(registrations) == 5
+        assert len(registrations) == len(DEFAULT_CAPABILITIES)
         assert all(r["mode"] == "single-shot" and r["unit"] == "fixed" for r in registrations)
         metadata = [json.loads(r["metadata"]) for r in registrations]
         assert {m["capacity_group"]["id"] for m in metadata} == {"ada0"}
         assert {m["runner_contract"] for m in metadata} == {1}
         assert all(len(r["metadata"].encode()) <= 1024 for r in registrations)
         names = {m["model"]["name"] for m in metadata}
-        assert len(names) == 5
-        assert not any("Qwen" in name or "Wan" in name for name in names)
+        assert len(names) == len(DEFAULT_CAPABILITIES)
+        assert not any("Qwen" in name and "CustomVoice" not in name for name in names)
         assert {m["runtime"]["image"] for m in metadata} == {"sha256:" + "a" * 64}
         profiles = {
-            endpoint["profile"]
-            for item in metadata
-            for endpoint in item["endpoints"].values()
+            endpoint["profile"] for item in metadata for endpoint in item["endpoints"].values()
         }
         assert profiles == {
             "openai.images.v1",
             "openai.transcriptions.v1",
+            "openai.speech.v1",
             "comfystream.image-transformations.v1",
             "comfystream.music.v1",
             "comfystream.meshes.v1",
@@ -117,7 +136,8 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
         async with aiohttp.ClientSession() as http:
             async with http.get(server.make_url("/openapi.json")) as response:
                 schema = await response.json()
-                assert schema["openapi"] == "3.1.0" and len(schema["paths"]) == 5
+                assert schema["openapi"] == "3.1.0"
+                assert len(schema["paths"]) == len(DEFAULT_CAPABILITIES)
                 assert all("requestBody" in path["post"] for path in schema["paths"].values())
                 transcription = schema["paths"]["/catalog/whisper/v1/audio/transcriptions"]["post"][
                     "requestBody"
@@ -159,6 +179,28 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
                 server.make_url("/catalog/whisper/v1/audio/transcriptions"), data=form
             ) as response:
                 assert response.status == 200 and await response.json() == {"text": "transcribed"}
+            speech_model = client.catalog["qwen-customvoice"].document["model"]["source"]
+            async with http.post(
+                server.make_url("/catalog/qwen-customvoice/v1/audio/speech"),
+                json={"model": speech_model, "input": "Hello there", "response_format": "wav"},
+            ) as response:
+                assert response.status == 200
+                assert response.headers["Content-Type"].startswith("audio/wav")
+                samples, rate = speech_encoding.load(await response.read())
+                assert rate == 24000 and samples.size > 0
+            assert client.calls[-1][1] == {"input": "Hello there"}
+            async with http.post(
+                server.make_url("/catalog/qwen-customvoice/v1/audio/speech"),
+                json={"model": speech_model, "input": "Hello there"},
+            ) as response:
+                assert response.status == 200
+                assert response.headers["Content-Type"].startswith("audio/mpeg")
+                assert await response.read()  # encoded mp3 of the same fixture
+            async with http.post(
+                server.make_url("/catalog/qwen-customvoice/v1/audio/speech"),
+                json={"model": speech_model, "input": "Hello there", "response_format": "midi"},
+            ) as response:
+                assert response.status == 400
             for payload in (
                 {"model": model, "prompt": "cat", "unknown": True},
                 {"model": "other", "prompt": "cat"},
@@ -179,13 +221,18 @@ async def test_exact_model_registrations_dispatch_sdk_shapes_and_cleanup(tmp_pat
             edit.add_field("model", client.catalog["birefnet"].document["model"]["source"])
             edit.add_field("image", b"png fixture", filename="input.png", content_type="image/png")
             edit.add_field("n", "1")
-            async with http.post(server.make_url("/catalog/birefnet/v1/images/edits"), data=edit) as response:
+            async with http.post(
+                server.make_url("/catalog/birefnet/v1/images/edits"), data=edit
+            ) as response:
                 assert response.status == 200
-                assert base64.b64decode((await response.json())["data"][0]["b64_json"]) == b"image fixture"
-        assert len(client.calls) == 3
+                assert (
+                    base64.b64decode((await response.json())["data"][0]["b64_json"])
+                    == b"image fixture"
+                )
+        assert len(client.calls) == 5
         assert list(Path(client.input_dir).iterdir()) == []
         assert list(Path(client.output_dir).iterdir()) == []
-    assert len(closed) == 5 and client.closed
+    assert len(closed) == len(DEFAULT_CAPABILITIES) and client.closed
 
 
 @pytest.mark.asyncio

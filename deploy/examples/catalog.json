@@ -25,6 +25,11 @@
       "app": "example-triposr",
       "runner_id": "example-gpu-triposr",
       "price": "0.01"
+    },
+    "qwen-customvoice": {
+      "app": "example-qwen-customvoice",
+      "runner_id": "example-gpu-qwen-customvoice",
+      "price": "0.01"
     }
   }
 }

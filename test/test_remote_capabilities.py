@@ -52,8 +52,18 @@ async def test_two_profiles_expose_one_validated_catalog_and_preserve_cancellati
             client = RemoteCapabilityClient(runners, token="test-token")
             await client.start()
             try:
-                assert len(client._routes) == 9
-                assert len(media.validated) == 8 and chat.validated == ["qwen-chat"]
+                media_names = {
+                    name
+                    for name, spec in media.catalog.items()
+                    if (spec.document["dependency_group"] == "chat") is False
+                }
+                chat_names = {
+                    name
+                    for name, spec in media.catalog.items()
+                    if spec.document["dependency_group"] == "chat"
+                }
+                assert len(client._routes) == len(media_names) + len(chat_names)
+                assert set(media.validated) == media_names and chat.validated == ["qwen-chat"]
                 result = await client.execute("whisper", {"audio": "fixture.wav"})
                 assert result["text"] == "test result"
                 media.started.clear()

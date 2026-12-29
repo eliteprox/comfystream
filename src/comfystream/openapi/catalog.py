@@ -19,6 +19,7 @@ VERSION = "2.0.0"
 PATHS = {
     "images_generations": "/v1/images/generations",
     "audio_transcriptions": "/v1/audio/transcriptions",
+    "audio_speech": "/v1/audio/speech",
     "image_transformations": "/v1/images/edits",
     "music_generations": "/v1/music/generations",
     "meshes_generations": "/v1/meshes/generations",
@@ -58,6 +59,16 @@ ARTIFACTS = obj(
     },
     optional=("model",),
 )
+
+# The audio formats the openai.speech.v1 profile answers with, and their content types.
+SPEECH_FORMATS = {
+    "mp3": "audio/mpeg",
+    "opus": "audio/opus",
+    "aac": "audio/aac",
+    "flac": "audio/flac",
+    "wav": "audio/wav",
+    "pcm": "audio/L16;rate=24000",
+}
 
 
 def sizes(properties: Mapping[str, Schema]) -> list[str]:
@@ -116,9 +127,26 @@ def catalog_document(name: str, capability: Mapping[str, Any]) -> dict[str, Any]
     schema["properties"]["model"] = {"type": "string", "const": model}
     schema["required"].append("model")
     if operation == "audio_transcriptions":
-        content, answer = _transcription(schema), obj({"text": {"type": "string"}})
+        content = _transcription(schema)
+        success = json_response("Completed model response", obj({"text": {"type": "string"}}))
+    elif operation == "audio_speech":
+        properties = schema["properties"]
+        properties["response_format"] = {
+            "type": "string",
+            "enum": list(SPEECH_FORMATS),
+            "description": "The audio format the answer is encoded in. Defaults to mp3.",
+        }
+        content = _json_request(operation, schema)
+        success = {
+            "description": "The synthesized speech, encoded in response_format.",
+            "content": {
+                ctype: {"schema": {"type": "string", "format": "binary"}}
+                for ctype in SPEECH_FORMATS.values()
+            },
+        }
     else:
-        content, answer = _json_request(operation, schema), ARTIFACTS
+        content = _json_request(operation, schema)
+        success = json_response("Completed model response", ARTIFACTS)
     error = json_response("Request, capacity or execution failure", ERROR)
     return document(
         title=f"ComfyStream {name}",
@@ -133,7 +161,7 @@ def catalog_document(name: str, capability: Mapping[str, Any]) -> dict[str, Any]
                     "description": capability["description"],
                     "requestBody": {"required": True, "content": content},
                     "responses": {
-                        "200": json_response("Completed model response", answer),
+                        "200": success,
                         **{str(status): error for status in (400, 413, 415, 502, 503, 504)},
                     },
                 }
