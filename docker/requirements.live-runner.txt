@@ -4,7 +4,7 @@
 # diffusers.pipelines.krea2 imports transformers.Qwen3VLModel, which those
 # releases do not ship. transformers>=4.57.1 provides it.
 # The StreamDiffusion diffusers fork (0.36.0.dev0) is not installed.
-diffusers==0.39.0
+diffusers==0.43.0
 transformers==4.57.3
 accelerate==1.15.0
 huggingface_hub==0.36.2
