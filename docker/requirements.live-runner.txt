@@ -5,7 +5,7 @@
 # releases do not ship. transformers>=4.57.1 provides it.
 # The StreamDiffusion diffusers fork (0.36.0.dev0) is not installed.
 diffusers==0.39.0
-transformers==4.57.3
+transformers==5.27.1
 accelerate==1.15.0
 huggingface_hub==0.36.2
 # Pins:
