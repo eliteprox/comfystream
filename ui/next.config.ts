@@ -23,7 +23,7 @@ const extensionName = getExtensionName();
 // This is set by the NEXT_PUBLIC_DEV environment variable in package.json scripts
 const isDev = process.env.NEXT_PUBLIC_DEV === 'true';
 console.log(`Running in ${isDev ? 'DEVELOPMENT' : 'PRODUCTION'} mode`);
-console.log(`Output directory: ${isDev ? './.next' : '../nodes/web/static'}`);
+console.log(`Output directory: ${isDev ? './.next' : './.next-export'}`);
 
 const distDir = isDev ? './.next' : './.next-export';
 
@@ -46,7 +46,10 @@ export default nextConfig;
 Build Commands:
 --------------
 - Development: npm run dev (uses ./.next directory)
-- Production: npm run build (uses ../nodes/web/static directory)
+- Production: npm run build (uses ./.next-export directory; Next.js 16
+  requires distDir to be inside the app directory, so the export no
+  longer lands in ../nodes/web/static — the Dockerfile and the release
+  workflow copy/zip it from here)
 */
 
 //./node_modules/.bin/next build

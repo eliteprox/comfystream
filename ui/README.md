@@ -22,7 +22,7 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 > **Note for ComfyUI Node Development:**  
 > - `npm run dev` uses a separate `./.next` directory that won't affect the ComfyUI node's static files
-> - `npm run build` creates production files in `../nodes/web/static` for use by the ComfyUI node
+> - `npm run build` creates production files in `./.next-export` (Next.js 16 requires distDir inside the app dir); the Dockerfile and release workflow copy/zip it from there into the ComfyUI node's `../nodes/web/static`
 
 ## Learn More
 

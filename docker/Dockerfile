@@ -31,6 +31,13 @@ WORKDIR	/workspace/comfystream/ui
 RUN npm install
 RUN	npm run build
 
+# Next.js 16 requires distDir inside the app dir, so the production
+# export lands in ui/.next-export. Copy it to the location the ComfyUI
+# node serves from (nodes/web/static), which is where install.py and
+# the web preview node expect the built UI.
+RUN mkdir -p /workspace/comfystream/nodes/web/static && \
+	cp -a /workspace/comfystream/ui/.next-export/. /workspace/comfystream/nodes/web/static/
+
 # Restore .gitkeep file after ui build for devcontainer users
 RUN touch /workspace/comfystream/nodes/web/static/.gitkeep
 

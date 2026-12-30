@@ -30,7 +30,7 @@ jobs:
           cd ui/
           npm ci
           npm run build
-          dist_dir="../nodes/web/static/"
+          dist_dir=".next-export/"
           cd "$dist_dir"
           dist_file_full="${cur_dir}/releases/comfystream-uikit.zip"
           zip -DTr9q "${dist_file_full}" ./
