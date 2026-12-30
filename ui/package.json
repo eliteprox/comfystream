@@ -62,5 +62,8 @@
       "ruff check --fix",
       "ruff format"
     ]
+  },
+  "overrides": {
+    "picomatch": "^4.0.7"
   }
 }
