@@ -12,4 +12,4 @@ huggingface_hub==0.36.2
 # muxionlabs/ComfyUI-StreamDiffusion@d2206e59633cfc2790f1ca8c5a06d3ed1dd0d7b7
 # muxionlabs/StreamDiffusion@233f866ab068278539cb0149d7ea1e2af5487467
 # mediapipe==0.10.21 is not installed; it requires protobuf<5.
-protobuf>=6.31.1
+protobuf>=7.37.1
