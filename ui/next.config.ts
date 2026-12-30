@@ -25,7 +25,7 @@ const isDev = process.env.NEXT_PUBLIC_DEV === 'true';
 console.log(`Running in ${isDev ? 'DEVELOPMENT' : 'PRODUCTION'} mode`);
 console.log(`Output directory: ${isDev ? './.next' : '../nodes/web/static'}`);
 
-const distDir = isDev ? './.next' : '../nodes/web/static';
+const distDir = isDev ? './.next' : './.next-export';
 
 const nextConfig: NextConfig = {
   output: isDev ? undefined : 'export',
@@ -37,10 +37,6 @@ const nextConfig: NextConfig = {
   // Disable image optimization since we're doing static export
   images: {
     unoptimized: true,
-  },
-  eslint: {
-    // Only run ESLint during development, not during builds
-    ignoreDuringBuilds: true,
   },
 };
 
