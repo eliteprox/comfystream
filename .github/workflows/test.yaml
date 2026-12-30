@@ -99,7 +99,7 @@ jobs:
         run: pytest --confcutdir=test test --cov --verbose --showlocals
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CI_CODECOV_TOKEN }}
           name: ${{ github.event.repository.name }}
