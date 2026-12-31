@@ -17,14 +17,14 @@ site content, site-adjacent scripts, the deployment renderer and the docs. No
 file in this change contains private infrastructure details; the docs use
 `<orchestrator-domain>` placeholders only.
 
-| Capability | Control-plane route on its runner | App |
-| --- | --- | --- |
-| ACE-Step/Ace-Step1.5 | `GET /catalog/ace-music/openapi.json` | `music` |
-| ZhengPeng7/BiRefNet | `GET /catalog/birefnet/openapi.json` | `image-edit` |
-| black-forest-labs/FLUX.2-klein-4B | `GET /catalog/flux-image/openapi.json` | `text-to-image` |
-| stabilityai/TripoSR | `GET /catalog/triposr/openapi.json` | `image-to-3d` |
-| openai/whisper-large-v3-turbo | `GET /catalog/whisper/openapi.json` | `transcription` |
-| voice-agent | `GET /openapi.json` | `live/voice-agent` |
+| Capability                        | Control-plane route on its runner      | App                |
+| --------------------------------- | -------------------------------------- | ------------------ |
+| ACE-Step/Ace-Step1.5              | `GET /catalog/ace-music/openapi.json`  | `music`            |
+| ZhengPeng7/BiRefNet               | `GET /catalog/birefnet/openapi.json`   | `image-edit`       |
+| black-forest-labs/FLUX.2-klein-4B | `GET /catalog/flux-image/openapi.json` | `text-to-image`    |
+| stabilityai/TripoSR               | `GET /catalog/triposr/openapi.json`    | `image-to-3d`      |
+| openai/whisper-large-v3-turbo     | `GET /catalog/whisper/openapi.json`    | `transcription`    |
+| voice-agent                       | `GET /openapi.json`                    | `live/voice-agent` |
 
 The catalog runner also keeps `GET /openapi.json` (all apps in one document).
 Advertised addresses for clients on the network are the orchestrator-proxied
@@ -57,12 +57,12 @@ model execution, no GPU reservation and no session work:
   `openapi_url` string (`openapi_link`, `src/comfystream/openapi/common.py:47`);
   the schema route itself is never registered as a metered endpoint.
 
-**Caveat (recorded, not a blocker):** through the orchestrator's *app proxy*
+**Caveat (recorded, not a blocker):** through the orchestrator's _app proxy_
 (`livepeer/node` `orchestrator/http.go:77-80`, `proxySingleShot`/`proxySession`)
 a request to an app path reserves a session and, for a paid single-shot app,
 goes through `proxyPaidSingleShot` (`orchestrator/payment.go:130`): it challenges
 for `Livepeer-Payment`/`Livepeer-Segment` headers or charges per request. The
-node has no free-exempt path list for app-proxy GETs. So the *free* guarantee
+node has no free-exempt path list for app-proxy GETs. So the _free_ guarantee
 holds for direct access on the runner's own domain/loopback — which is what the
 site advertises and what an on-host client uses — while a document fetch relayed
 through the orchestrator's app proxy is accounted like any other request that
@@ -74,7 +74,7 @@ runner's loopback port directly on the host (documented in `docs/voice-agent.md`
 "Advertise runner OpenAPI URLs in discovery").
 
 **Design decision this phase makes:** because no pre-existing exempt control
-route exists, the schema-serving route added here *is* the control-plane route,
+route exists, the schema-serving route added here _is_ the control-plane route,
 a non-metered GET on the runner's own control surface.
 
 ## 3. Byte-exactness
@@ -107,11 +107,28 @@ The five `website/downloads/*.zip` bundles were rebuilt
 after the original bundles were built; the hub check verifies archive contents
 against `pipelines/` on disk, and they now match.
 
+### Migration note: `manifest_version` 2
+
+The manifest's shape changed in this phase, and `website/schemas/manifest.json`
+now carries an in-band `"manifest_version": 2` so a client can tell the shape
+without guessing. Version 1 (the retired shape) had a top-level `revision` and
+per-model absolute `openapi_url` release-download links. Version 2 replaces
+both with, per model, `app` (the registered app it belongs to), `openapi_path`
+(the control-plane route on that runner's own domain) and `sha256` of the exact
+bytes; the top-level `revision` is gone. Clients parsing the old shape must
+read the new fields: resolve `openapi_path` against the app's control URL
+(which discovery reports as the app's `url`) instead of fetching an absolute
+release URL. The digest values are unchanged except birefnet, re-pinned for
+the corrected `images/edits` route (`99b73d65…` -> `17ef643f…`, §3).
+`scripts/write_schemas.py` generates the version field;
+`scripts/check_developer_hub.py` refuses a manifest that is not version 2.
+
 ## 4. What the site advertises now
 
 - `website/schemas/manifest.json`: per model — `app`, `openapi_path`
   (control-plane route on the runner's own domain), `sha256` of the exact
-  bytes; plus the `serving` note.
+  bytes; plus the `serving` note and the in-band `"manifest_version": 2`
+  (migration note in §3).
 - `website/hub.js`: the inspector shows "Served by the runner at
   `<openapi_path>` (free control-plane GET, same domain as the capability)."
   per selected app, from the same control-path table; the "Original release"
@@ -126,17 +143,17 @@ against `pipelines/` on disk, and they now match.
 
 ## 5. Scripts and docs updated
 
-| File | Change |
-| --- | --- |
-| `src/comfystream/openapi/canonical.py` (new) | the one document serializer + digest |
-| `scripts/write_schemas.py` (new) | regenerates `website/schemas/` + `manifest.json` from runner code; enforces one model per document and the size limit |
-| `scripts/release_manifest.py` | delegates to `write_schemas.manifest()` |
-| `scripts/render_catalog_deployment.py` | `--public-url` (required https origin); renders `openapi_url = <base>/catalog/<app>/openapi.json`; retired `DOCUMENTS` host constant |
-| `scripts/check_developer_hub.py` | additionally asserts each shipped document's digest is in the manifest, the manifest covers every shipped document, and the page names the manifest's control path for each app |
-| `docs/deploy-catalog.md` | step 1 is now "The documents" (served by the runner); render step uses `--public-url` |
-| `docs/voice-agent.md` | "Advertise the OpenAPI document" rewritten for control-path serving, incl. the free-vs-paid caveat (§2) |
-| `docs/deploy-voice-agent.md`, `docs/capability-platform.md`, `docs/developer-release.md` | same-domain serving wording; release-asset wording removed |
-| `test/test_catalog_deployment.py`, `test/test_catalog_openapi.py`, `test/test_voice_openapi.py` | updated for the renderer's `--public-url`, canonical bytes and control paths |
+| File                                                                                            | Change                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/comfystream/openapi/canonical.py` (new)                                                    | the one document serializer + digest                                                                                                                                            |
+| `scripts/write_schemas.py` (new)                                                                | regenerates `website/schemas/` + `manifest.json` from runner code; enforces one model per document and the size limit                                                           |
+| `scripts/release_manifest.py`                                                                   | delegates to `write_schemas.manifest()`                                                                                                                                         |
+| `scripts/render_catalog_deployment.py`                                                          | `--public-url` (required https origin); renders `openapi_url = <base>/catalog/<app>/openapi.json`; retired `DOCUMENTS` host constant                                            |
+| `scripts/check_developer_hub.py`                                                                | additionally asserts each shipped document's digest is in the manifest, the manifest covers every shipped document, and the page names the manifest's control path for each app |
+| `docs/deploy-catalog.md`                                                                        | step 1 is now "The documents" (served by the runner); render step uses `--public-url`                                                                                           |
+| `docs/voice-agent.md`                                                                           | "Advertise the OpenAPI document" rewritten for control-path serving, incl. the free-vs-paid caveat (§2)                                                                         |
+| `docs/deploy-voice-agent.md`, `docs/capability-platform.md`, `docs/developer-release.md`        | same-domain serving wording; release-asset wording removed                                                                                                                      |
+| `test/test_catalog_deployment.py`, `test/test_catalog_openapi.py`, `test/test_voice_openapi.py` | updated for the renderer's `--public-url`, canonical bytes and control paths                                                                                                    |
 
 ## 6. Verification evidence
 
@@ -150,15 +167,15 @@ site ships, bytes the real runner route answers with):
   every route returned 200 and bytes **byte-identical** to the shipped files
   and matching the manifest digest:
 
-| Route | status | bytes == shipped == manifest |
-| --- | --- | --- |
-| `/catalog/ace-music/openapi.json` | 200 | yes (`d10ddd1e…`) |
-| `/catalog/birefnet/openapi.json` | 200 | yes (`17ef643f…`) |
-| `/catalog/flux-image/openapi.json` | 200 | yes (`a9955eb3…`) |
-| `/catalog/triposr/openapi.json` | 200 | yes (`291867bb…`) |
-| `/catalog/whisper/openapi.json` | 200 | yes (`5c4fd55f…`) |
-| `/openapi.json` (combined) | 200 | 6 paths |
-| voice `/openapi.json` | 200 | yes (`a10929af…`) |
+| Route                              | status | bytes == shipped == manifest |
+| ---------------------------------- | ------ | ---------------------------- |
+| `/catalog/ace-music/openapi.json`  | 200    | yes (`d10ddd1e…`)            |
+| `/catalog/birefnet/openapi.json`   | 200    | yes (`17ef643f…`)            |
+| `/catalog/flux-image/openapi.json` | 200    | yes (`a9955eb3…`)            |
+| `/catalog/triposr/openapi.json`    | 200    | yes (`291867bb…`)            |
+| `/catalog/whisper/openapi.json`    | 200    | yes (`5c4fd55f…`)            |
+| `/openapi.json` (combined)         | 200    | 6 paths                      |
+| voice `/openapi.json`              | 200    | yes (`a10929af…`)            |
 
 - `scripts/release_manifest.py website/schemas` exits 0.
 

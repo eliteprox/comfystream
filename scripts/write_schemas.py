@@ -48,6 +48,12 @@ DOCS = {
 
 LIMIT_BYTES = 1024 * 1024
 
+# In-band signal of the manifest's shape, so a client can tell it apart
+# without guessing: 1 was the retired release-download shape (revision +
+# per-model openapi_url); 2 is app + openapi_path + sha256. See the migration
+# note in docs/handoffs/same-domain-schemas.md.
+MANIFEST_VERSION = 2
+
 SERVING = (
     "Each document is served by its own runner, on the runner's own domain, at "
     "openapi_path: a free control-plane GET, never a metered inference call. "
@@ -76,7 +82,10 @@ def manifest(folder: Path) -> dict:
         ids = {
             media["schema"]["properties"]["model"]["const"]
             for operation in document["paths"].values()
-            for media in operation.get("post", {}).get("requestBody", {}).get("content", {}).values()
+            for media in operation.get("post", {})
+            .get("requestBody", {})
+            .get("content", {})
+            .values()
             if "const" in media["schema"].get("properties", {}).get("model", {})
         }
         if name == "voice-agent":
@@ -88,7 +97,7 @@ def manifest(folder: Path) -> dict:
             "openapi_path": path,
             "sha256": hashlib.sha256(data).hexdigest(),
         }
-    return {"models": models, "serving": SERVING}
+    return {"manifest_version": MANIFEST_VERSION, "models": models, "serving": SERVING}
 
 
 def main() -> None:
