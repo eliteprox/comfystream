@@ -85,7 +85,8 @@ async def test_the_runner_serves_and_advertises_each_apps_document(tmp_path):
     async with TestServer(app) as server, aiohttp.ClientSession() as http:
         for name in DEFAULT_CAPABILITIES:
             async with http.get(server.make_url(f"/catalog/{name}/openapi.json")) as response:
-                document = await response.json()
+                # The control-plane route serves the published document's exact bytes.
+                document = json.loads((await response.read()).decode())
             assert document == catalog_document(name, client.catalog[name].document)
             # A caller's path under the app reaches this route through the orchestrator.
             [path] = document["paths"]

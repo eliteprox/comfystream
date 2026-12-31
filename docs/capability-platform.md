@@ -68,8 +68,9 @@ registered `model.name`. Each envelope endpoint states that `path` and its `meth
 other path answers an OpenAI-style 404 naming the served route.
 `/catalog/{capability}/openapi.json` describes one application,
 with paths relative to it, and `/openapi.json` describes them all as this process serves
-them. [Published copies](voice-agent.md#advertise-the-openapi-document) exist because callers
-on the network can reach neither. Image output uses
+them. Each is a free control-plane GET on the runner, on the runner's own domain — never a
+metered inference call — and [its advertised address](voice-agent.md#advertise-the-openapi-document)
+points at it. Image output uses
 OpenAI base64 response shapes, transcription accepts multipart `file`, and extension
 routes return typed base64 media. Image inputs accept inline data URLs or multipart
 uploads. Filesystem paths and remote URLs are refused. Request files and workflow

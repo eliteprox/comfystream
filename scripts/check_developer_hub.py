@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 from urllib.parse import urlparse
 import json, yaml, zipfile
@@ -5,6 +6,8 @@ from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
 site = root / "website"
+manifest = json.loads((site / "schemas" / "manifest.json").read_text(encoding="utf8"))
+by_digest = {info["sha256"]: (model, info) for model, info in manifest["models"].items()}
 with sync_playwright() as driver:
     browser = driver.chromium.launch(channel="chrome")
     page = browser.new_page()
@@ -43,6 +46,13 @@ with sync_playwright() as driver:
         assert page.inner_text("#paths").splitlines() == [
             method.upper()+" "+path for path, ops in paths.items()
             for method in ops if method in {"get","post","delete","patch","put"}]
+        # Every shipped document is served by its runner at the manifest's control
+        # path, on the runner's own domain, with exactly these bytes.
+        data = schema.read_bytes()
+        model, info = by_digest[hashlib.sha256(data).hexdigest()]
+        assert info["openapi_path"].startswith("/") and " " not in info["openapi_path"]
+        assert "Served by the runner at " + info["openapi_path"] in page.inner_text("#served")
+    assert len(by_digest) == len(list((site / "schemas").glob("*.openapi.json")))
     assert not errors, errors
     browser.close()
 print("Developer hub checks passed")

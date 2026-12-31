@@ -9,7 +9,7 @@
   },
   "openapi": "3.1.0",
   "paths": {
-    "/v1/image-transformations": {
+    "/v1/images/edits": {
       "post": {
         "description": "Remove an image background",
         "operationId": "birefnet",
@@ -26,6 +26,42 @@
                   },
                   "model": {
                     "const": "ZhengPeng7/BiRefNet",
+                    "type": "string"
+                  },
+                  "n": {
+                    "const": 1,
+                    "type": "integer"
+                  },
+                  "response_format": {
+                    "const": "b64_json",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "image",
+                  "model"
+                ],
+                "type": "object"
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "image": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "model": {
+                    "const": "ZhengPeng7/BiRefNet",
+                    "type": "string"
+                  },
+                  "n": {
+                    "const": 1,
+                    "type": "integer"
+                  },
+                  "response_format": {
+                    "const": "b64_json",
                     "type": "string"
                   }
                 },

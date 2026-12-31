@@ -2,7 +2,6 @@ const get = id => document.getElementById(id);
 const revision = "b372d09b51d3ee19cac45a021eac40464fe0dcfc";
 const repo = "https://github.com/eliteprox/comfystream";
 const tree = repo + "/tree/" + revision + "/";
-get("release").href = repo + "/releases/tag/openapi-" + revision;
 get("policy").href = tree + "configs/realtime.yaml";
 get("contract").href = tree + "contracts/pipeline-manifest.schema.json";
 get("ffmpeg").href = tree + "workflows/comfystream/ffmpeg";
@@ -51,11 +50,22 @@ function render() {
 get("memory").onchange = render;
 render();
 for (const name of Object.keys(routes)) get("app").add(new Option(name,name));
+// Each runner serves its own document on its own domain, at this control path.
+// The site ships the exact bytes; schemas/manifest.json records the digests.
+const controlPaths = {
+  "ace-music": "/catalog/ace-music/openapi.json",
+  "birefnet": "/catalog/birefnet/openapi.json",
+  "flux-image": "/catalog/flux-image/openapi.json",
+  "triposr": "/catalog/triposr/openapi.json",
+  "voice-agent": "/openapi.json",
+  "whisper": "/catalog/whisper/openapi.json",
+};
 function inspect() {
   const name = Object.keys(routes)[get("app").selectedIndex];
   if (!name) return;
   get("paths").textContent = routes[name].join("\n");
   get("schema").href = "schemas/" + name + ".openapi.json";
+  get("served").textContent = "Served by the runner at " + controlPaths[name] + " (free control-plane GET, same domain as the capability).";
 }
 get("app").onchange = inspect;
 inspect();

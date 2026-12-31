@@ -72,6 +72,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 
+from comfystream.openapi.canonical import document_bytes
 from comfystream.openapi.common import openapi_link
 from comfystream.openapi.voice import voice_document
 from comfystream.voice import beta
@@ -712,8 +713,13 @@ async def _handle_healthz(request: web.Request) -> web.Response:
 
 
 async def _handle_openapi(request: web.Request) -> web.Response:
+    # A free control-plane GET: the published document's exact bytes, never a
+    # metered inference call. The same bytes are what the site ships.
     engines: Engines = request.app["engines"]
-    return web.json_response(voice_document(engines.tts.voices()))
+    return web.Response(
+        body=document_bytes(voice_document(engines.tts.voices())),
+        content_type="application/openapi+json",
+    )
 
 
 async def _sweeper(app: web.Application) -> None:

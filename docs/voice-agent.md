@@ -207,35 +207,30 @@ In Docker, registered with an orchestrator: [Deploy the voice agent](deploy-voic
 
 Discovery can carry the address of an app's OpenAPI document (`openapi_url`, livepeer/node
 v1.0.11 and later), and a client can use it to tell what a runner serves before paying for a
-call. The runner listens on loopback, so the address has to be a published copy:
+call. The document is served by the runner itself, on the runner's own domain, at a
+control-plane route: a free GET that is never a metered inference call.
 
-1. Publish the documents of the commit the image is built from. The
-   [runner-openapi](https://github.com/eliteprox/runner-openapi) Hickory project serves them at
-   `https://openapi.edge.eliteencoder.net/runners/comfystream/REV/`, one folder per commit that
-   never changes once published: `voice-agent.openapi.json`, one file for each catalog model and
-   `manifest.json`. The voice document lists no voices, because they depend on the deployment;
-   `GET /status` has them. With `REV` the full pushed commit and runner-openapi checked out
-   beside this repository:
-
-   ```sh
-   out="../runner-openapi/runners/comfystream/$REV"
-   PYTHONPATH=src python -m comfystream.openapi "$out"
-   python scripts/release_manifest.py "$out" "$REV"
-   cd ../runner-openapi && git add runners && git commit -m "ComfyStream $REV documents" && git push
-   platformctl deploy --project openapi --env production --ref "$(git rev-parse HEAD)" --wait --json
-   ```
-
-   Check that `release show ID --project openapi --json` names that runner-openapi commit, then
-   `release approve ID --proof PROOF` with the proof it shows, and `release promote ID --wait`.
-   The files open without signing in.
-2. The voice compose file takes the address from `VOICE_REVISION`. Elsewhere set
-   `VOICE_OPENAPI_URL` (or `--openapi-url`) to the file's address in that folder, or
-   `openapi_url` on a model in the catalog runner's deployment file, which
-   [its deployment](deploy-catalog.md) does for you. The address must be https.
+1. The voice runner serves its document at `GET /openapi.json` on its own port; the catalog
+   runner serves each app's at `GET /catalog/{app}/openapi.json` (and every app in one document
+   at `GET /openapi.json`). The bytes are exactly what `website/schemas/` ships; regenerate the
+   copies and the digest manifest with `python scripts/write_schemas.py` after changing a
+   document. `python -m comfystream.openapi OUT` writes the same files locally. The voice
+   document lists no voices, because they depend on the deployment; `GET /status` has them.
+2. Point the advertised address at the runner's own domain. The runner listens on loopback, so
+   the address clients reach is the one the orchestrator proxies: set `VOICE_OPENAPI_URL` (or
+   `--openapi-url`) to `https://<orchestrator-domain>/apps/live/voice-agent/app/openapi.json`
+   for the voice agent, or `openapi_url` on a model in the catalog runner's deployment file to
+   `https://<orchestrator-domain>/apps/<app>/app/catalog/<model>/openapi.json`, which
+   [its deployment](deploy-catalog.md) does for you. The address must be https. The same-domain
+   rule: the document's domain is the capability's own domain; no separate host serves
+   documents.
 3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
    stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
 
-`python -m comfystream.openapi OUT` writes the same files locally.
+A request through the orchestrator's app proxy is accounted like any other request the
+orchestrator forwards for that app; the schema route itself runs no model and starts no
+session work on the runner. If an operator requires the document fetch to cost nothing at all,
+the runner's loopback port can serve it directly on the host.
 
 ## The shared LLM
 

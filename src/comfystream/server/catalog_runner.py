@@ -26,6 +26,7 @@ from comfystream.capability_client import (
     build_clients,
     parse_gpus,
 )
+from comfystream.openapi.canonical import document_bytes
 from comfystream.openapi.catalog import PATHS, SPEECH_FORMATS, VERSION, catalog_document
 from comfystream.openapi.common import openapi_link
 from comfystream.server import speech_encoding
@@ -426,8 +427,12 @@ def mount(
     }
 
     def app_openapi(name):
+        # A free control-plane GET: the published document's exact bytes, never a
+        # metered inference call. The same bytes are what the site ships.
+        body = document_bytes(documents[name])
+
         async def describe(request):
-            return web.json_response(documents[name])
+            return web.Response(body=body, content_type="application/openapi+json")
 
         return describe
 
@@ -436,16 +441,17 @@ def mount(
 
     async def openapi(request):
         """Every app in one document, at the paths this process serves them on."""
-        return web.json_response(
-            {
-                "openapi": "3.1.0",
-                "info": {"title": "ComfyStream synchronous catalog", "version": VERSION},
-                "paths": {
-                    f"/catalog/{name}{path}": item
-                    for name, one in documents.items()
-                    for path, item in one["paths"].items()
-                },
-            }
+        combined = {
+            "openapi": "3.1.0",
+            "info": {"title": "ComfyStream synchronous catalog", "version": VERSION},
+            "paths": {
+                f"/catalog/{name}{path}": item
+                for name, one in documents.items()
+                for path, item in one["paths"].items()
+            },
+        }
+        return web.Response(
+            body=document_bytes(combined), content_type="application/openapi+json"
         )
 
     app.router.add_get("/openapi.json", openapi)
