@@ -35,12 +35,35 @@ def test_a_hosts_settings_make_a_deployment_the_runner_accepts(tmp_path, path):
 
 def test_another_runners_build_record_is_refused():
     with pytest.raises(ValueError, match="voice"):
-        renderer.render({"capacity_group": "g", "models": {}}, RECORD | {"role": "voice"}, PUBLIC_URL)
+        renderer.render(
+            {"capacity_group": "g", "models": {}}, RECORD | {"role": "voice"}, PUBLIC_URL
+        )
 
 
 @pytest.mark.parametrize(
     "url", ["http://runner.example", "https://user:pass@runner.example", "not-a-url"]
 )
 def test_a_public_url_callers_cannot_use_is_refused(url):
+    # A basic sanity check on --public-url only: public https, no embedded
+    # credentials. It is not a validator of URL shape: the openapi_url the
+    # renderer writes is what the runner registers in discovery, and discovery's
+    # openapi_url is the authoritative address clients read, never a URL a
+    # client reconstructs.
     with pytest.raises(ValueError, match="public https"):
         renderer.render({"capacity_group": "g", "models": {}}, RECORD, url)
+
+
+def test_a_proxied_origin_is_registered_as_is():
+    # The sanity check deliberately does not reject an origin with a path: an
+    # operator behind a proxy registers https://<host>/<prefix>, the renderer
+    # appends the control route once, and clients fetch exactly the registered
+    # URL discovery reports.
+    deployment = renderer.render(
+        {"capacity_group": "g", "models": {"flux-image": {}}},
+        RECORD,
+        "https://orch.example/proxied",
+    )
+    assert (
+        deployment["models"]["flux-image"]["openapi_url"]
+        == "https://orch.example/proxied/catalog/flux-image/openapi.json"
+    )

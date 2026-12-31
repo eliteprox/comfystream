@@ -37,7 +37,10 @@ python3 scripts/render_catalog_deployment.py --settings deploy/catalog/<host>.js
 ```
 
 Compare it with the file in use: only `image` and the five `openapi_url` values may differ.
-A price may be written as a number in one and as text in the other.
+A price may be written as a number in one and as text in the other. The rendered `openapi_url`
+is what the runner registers in discovery, and discovery's `openapi_url` is the authoritative
+address clients read; the renderer's https check is a basic sanity check on `--public-url`,
+not a validator of URL shape.
 
 ## 4. Replace the container
 

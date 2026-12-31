@@ -130,7 +130,9 @@ def declarations(client, config):
         price = Decimal(str(settings["price"]))
         if not price.is_finite() or price <= 0:
             raise ValueError("An explicit positive fixed price is required")
-        openapi_link(settings.get("openapi_url", ""))  # refuses a bad address
+        # Basic sanity check only: the registered openapi_url is the authoritative
+        # address discovery reports and clients read (see openapi.common.openapi_link).
+        openapi_link(settings.get("openapi_url", ""))
         spec = client.catalog[name]
         operation = spec.document["operation"]
         path, (profile, endpoint) = PATHS[operation], PROFILES[operation]
@@ -450,9 +452,7 @@ def mount(
                 for path, item in one["paths"].items()
             },
         }
-        return web.Response(
-            body=document_bytes(combined), content_type="application/openapi+json"
-        )
+        return web.Response(body=document_bytes(combined), content_type="application/openapi+json")
 
     app.router.add_get("/openapi.json", openapi)
     return app

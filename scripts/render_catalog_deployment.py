@@ -4,6 +4,14 @@ The image comes from the build record, so every app runs the commit the record n
 OpenAPI document of each app is served by the runner itself, on its own domain, at its
 control-plane route (``--public-url`` + the route below); no separate host publishes
 documents. See docs/deploy-catalog.md.
+
+Single source of truth: the ``openapi_url`` this renderer writes is what the runner
+registers in discovery, and discovery's ``openapi_url`` is the authoritative address of
+the document. Clients read the fetch location from that field; they never reconstruct it.
+The https/hostname/credentials check below is a basic sanity check on ``--public-url`` so
+a mistyped origin cannot become the registered address; it is not, and need not be, a
+validator of URL shape beyond that, because the registered URL is the only one clients
+ever use.
 """
 
 import argparse

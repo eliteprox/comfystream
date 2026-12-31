@@ -24,15 +24,15 @@ assistant item ◀─ OpenAI-compatible chat (streamed, tools) ─▶ sentence c
 
 ## Surfaces
 
-| Route | Purpose |
-| --- | --- |
+| Route                           | Purpose                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `POST /realtime/client_secrets` | Mint a single-use secret (60 s TTL) for the caller's `Livepeer-Session-Id`. The body is OpenAI's: `{"session": {...}, "expires_after": {"seconds": ...}}`, both optional, with any `session.update` field in `session`. The response is `{value, expires_at, session, ice_servers}`. `expires_after` can shorten the TTL, not lengthen it, because a secret holds a call's slot. |
-| `POST /session` | The same for a client of the [retired beta](#the-retired-beta). |
-| `POST /realtime` | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <secret>`, or `?client_secret=<secret>` through a proxy that drops `Authorization` (livepeer-builder's session proxy does). Takes the offer SDP and answers `201` with the answer SDP. |
-| `GET /realtime` | WebSocket upgrade. `Authorization: Bearer <secret>`, or the subprotocol `openai-insecure-api-key.<secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade. |
-| `DELETE /realtime/{session}` | Hang up either kind of call. |
-| `GET /status`, `GET /healthz` | Engines, voices, capacity, `transports`, per-session stats (including each call's `transport`). `GET /healthz` is the keepalive path. |
-| `GET /openapi.json` | The OpenAPI 3.1 document for these routes and every event, with this runner's voices. |
+| `POST /session`                 | The same for a client of the [retired beta](#the-retired-beta).                                                                                                                                                                                                                                                                                                                  |
+| `POST /realtime`                | WebRTC. `Content-Type: application/sdp`, `Authorization: Bearer <secret>`, or `?client_secret=<secret>` through a proxy that drops `Authorization` (livepeer-builder's session proxy does). Takes the offer SDP and answers `201` with the answer SDP.                                                                                                                           |
+| `GET /realtime`                 | WebSocket upgrade. `Authorization: Bearer <secret>`, or the subprotocol `openai-insecure-api-key.<secret>` that OpenAI's browser clients send. A `model` query parameter is ignored. Bad or reused secrets fail before the upgrade: `401`, `403` on a session mismatch, `426` without an upgrade.                                                                                |
+| `DELETE /realtime/{session}`    | Hang up either kind of call.                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /status`, `GET /healthz`   | Engines, voices, capacity, `transports`, per-session stats (including each call's `transport`). `GET /healthz` is the keepalive path.                                                                                                                                                                                                                                            |
+| `GET /openapi.json`             | The OpenAPI 3.1 document for these routes and every event, with this runner's voices.                                                                                                                                                                                                                                                                                            |
 
 The client secret is single-use (spent even by a failed attempt), lasts
 `--secret-ttl` seconds, and is bound to the minting `Livepeer-Session-Id`. The
@@ -104,11 +104,11 @@ on session settings. It and the runner both take them from
 
 How audio moves depends on the transport:
 
-| | WebRTC | WebSocket |
-| --- | --- | --- |
-| Mic in | Media track, any rate | `input_audio_buffer.append`: base64 audio in the session's input format. At most 16 MiB per frame |
-| Speech out | Media track, 48 kHz, paced in real time | `response.output_audio.delta`: base64 audio in the session's output format, about 200 ms each, sent as fast as TTS makes it |
-| Barge-in | The runner flushes queued speech and sends `output_audio_buffer.cleared` | The runner cancels the response; the caller stops its own playback and sends `conversation.item.truncate` |
+|            | WebRTC                                                                   | WebSocket                                                                                                                   |
+| ---------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Mic in     | Media track, any rate                                                    | `input_audio_buffer.append`: base64 audio in the session's input format. At most 16 MiB per frame                           |
+| Speech out | Media track, 48 kHz, paced in real time                                  | `response.output_audio.delta`: base64 audio in the session's output format, about 200 ms each, sent as fast as TTS makes it |
+| Barge-in   | The runner flushes queued speech and sends `output_audio_buffer.cleared` | The runner cancels the response; the caller stops its own playback and sends `conversation.item.truncate`                   |
 
 The formats are `audio/pcm` (PCM16, 24 kHz, little-endian; the default),
 `audio/pcmu` and `audio/pcma` (G.711, 8 kHz), all mono.
@@ -150,19 +150,19 @@ dBFS), `semantic_vad`, or `null`. With `null` the client ends each turn with
 `test/test_voice_openai_sdk.py` holds the guide's conversation with OpenAI's own
 Python client, and checks every event against that client's types.
 
-| Setting or event | Here |
-| --- | --- |
-| `semantic_vad` | Turns still end on silence, not on meaning. `eagerness` picks how long: `high` 400 ms, `medium` and `auto` 800 ms, `low` 1,200 ms |
-| `model` | Accepted and ignored. The runner serves one model, and `session.model` names it |
-| `noise_reduction`, `tracing`, `truncation`, `reasoning`, `parallel_tool_calls`, `transcription.model` and `.prompt` | Accepted, without effect. `session.updated` reports what is in force |
-| `transcription: null` | Speech is still transcribed, because the language model reads the text. Transcription events are always sent |
-| `prompt`, `include` (log probabilities), `idle_timeout_ms`, MCP tools, `input_image` | Refused with an `error` that names the field |
-| Unknown settings, including the beta's flat names | Refused with `unknown_parameter` |
-| `session.type: "transcription"` | Refused. This runner only holds conversations |
-| `conversation.item.retrieve` | Returns the transcript, not the audio |
-| `rate_limits.updated` | Never sent: there are no rate limits |
-| `temperature` | Still a setting, as in the beta |
-| `voice` | Can change at any time |
+| Setting or event                                                                                                    | Here                                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `semantic_vad`                                                                                                      | Turns still end on silence, not on meaning. `eagerness` picks how long: `high` 400 ms, `medium` and `auto` 800 ms, `low` 1,200 ms |
+| `model`                                                                                                             | Accepted and ignored. The runner serves one model, and `session.model` names it                                                   |
+| `noise_reduction`, `tracing`, `truncation`, `reasoning`, `parallel_tool_calls`, `transcription.model` and `.prompt` | Accepted, without effect. `session.updated` reports what is in force                                                              |
+| `transcription: null`                                                                                               | Speech is still transcribed, because the language model reads the text. Transcription events are always sent                      |
+| `prompt`, `include` (log probabilities), `idle_timeout_ms`, MCP tools, `input_image`                                | Refused with an `error` that names the field                                                                                      |
+| Unknown settings, including the beta's flat names                                                                   | Refused with `unknown_parameter`                                                                                                  |
+| `session.type: "transcription"`                                                                                     | Refused. This runner only holds conversations                                                                                     |
+| `conversation.item.retrieve`                                                                                        | Returns the transcript, not the audio                                                                                             |
+| `rate_limits.updated`                                                                                               | Never sent: there are no rate limits                                                                                              |
+| `temperature`                                                                                                       | Still a setting, as in the beta                                                                                                   |
+| `voice`                                                                                                             | Can change at any time                                                                                                            |
 
 ### The retired beta
 
@@ -182,11 +182,11 @@ edge. The conversation itself only knows the current API. New clients use
 
 ## Engines
 
-| Role | Default | Flag / env |
-| --- | --- | --- |
-| STT | faster-whisper `large-v3-turbo`, CUDA fp16 | `--stt-model`, `--stt-device` (`cpu`, `cuda` or `cuda:N`), `--stt-compute-type` |
-| LLM | any OpenAI-compatible `/v1/chat/completions` (streamed, tools) | `--llm-url`, `--llm-model` (required), `VOICE_LLM_API_KEY` |
-| TTS | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly. `VOICE_QWEN_TTS_PATH` uses Qwen3 instead, whose one speaker answers to every OpenAI name | `--tts-model`, `--tts-voices`, `--voice`, `--tts-device` (Kokoro: `cpu`, `cuda` or `cuda:N`), `--qwen-tts-device` (`VOICE_QWEN_TTS_DEVICE`, default `cuda:0`) |
+| Role | Default                                                                                                                                                                                     | Flag / env                                                                                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| STT  | faster-whisper `large-v3-turbo`, CUDA fp16                                                                                                                                                  | `--stt-model`, `--stt-device` (`cpu`, `cuda` or `cuda:N`), `--stt-compute-type`                                                                               |
+| LLM  | any OpenAI-compatible `/v1/chat/completions` (streamed, tools)                                                                                                                              | `--llm-url`, `--llm-model` (required), `VOICE_LLM_API_KEY`                                                                                                    |
+| TTS  | Kokoro v1.0 on onnxruntime. OpenAI voice names map to Kokoro voices, and Kokoro ids work directly. `VOICE_QWEN_TTS_PATH` uses Qwen3 instead, whose one speaker answers to every OpenAI name | `--tts-model`, `--tts-voices`, `--voice`, `--tts-device` (Kokoro: `cpu`, `cuda` or `cuda:N`), `--qwen-tts-device` (`VOICE_QWEN_TTS_DEVICE`, default `cuda:0`) |
 
 Tool calling needs a model and server that support it. For example, vLLM with
 Qwen2.5 needs `--enable-auto-tool-choice --tool-call-parser hermes`.
@@ -224,7 +224,12 @@ control-plane route: a free GET that is never a metered inference call.
    [its deployment](deploy-catalog.md) does for you. The address must be https. The same-domain
    rule: the document's domain is the capability's own domain; no separate host serves
    documents.
-3. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
+3. The registered address is the single source of truth. Discovery reports the runner's
+   `openapi_url` as registered, and clients read the fetch location from that field; they
+   never reconstruct it from the app's address or any other source. The sanity checks on
+   registration (public https, no embedded credentials) only keep a mistyped address from
+   becoming the registered one.
+4. The installed `livepeer-gateway` SDK must have `register_runner(openapi_url=...)`. An older one
    stops the runner at startup with a `TypeError`. Leave the address empty until the image has it.
 
 A request through the orchestrator's app proxy is accounted like any other request the

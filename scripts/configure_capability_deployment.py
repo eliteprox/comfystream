@@ -104,6 +104,9 @@ def render(config):
             raise ValueError(
                 "Model fields must be app, runner_id, price and optionally openapi_url"
             )
+        # Basic sanity check only: the inventory's openapi_url is passed through
+        # as the address discovery registers; clients read the fetch location
+        # from discovery, not from this file (openapi.common.openapi_link).
         if not str(model.get("openapi_url", "https://")).startswith("https://"):
             raise ValueError("A model's openapi_url must be a public https address")
         for key in ("app", "runner_id"):
