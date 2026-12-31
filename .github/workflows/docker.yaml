@@ -60,7 +60,7 @@ jobs:
       - name: Build and push livepeer docker image
         id: build
         timeout-minutes: 200
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           provenance: mode=max
@@ -117,7 +117,7 @@ jobs:
           password: ${{ secrets.CI_DOCKERHUB_TOKEN }}
 
       - name: Build and push livepeer docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           provenance: mode=max
