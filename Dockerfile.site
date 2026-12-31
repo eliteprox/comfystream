@@ -1,8 +1,0 @@
-# Serves the static developer-preview site (website/) with no build step.
-# The platform runs the container as a non-root user; http.server needs no
-# writable directory or privileged port.
-FROM python:3.13-slim
-WORKDIR /site
-COPY . .
-EXPOSE 8080
-CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0"]
