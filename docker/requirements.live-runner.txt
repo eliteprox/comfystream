@@ -7,7 +7,7 @@
 diffusers==0.43.0
 transformers==5.27.1
 accelerate==1.16.0
-huggingface_hub==0.36.2
+huggingface_hub==2.8.0
 # Pins:
 # muxionlabs/ComfyUI-StreamDiffusion@d2206e59633cfc2790f1ca8c5a06d3ed1dd0d7b7
 # muxionlabs/StreamDiffusion@233f866ab068278539cb0149d7ea1e2af5487467
