@@ -1,0 +1,14 @@
+# Static ecosystem site (website/), served with Python's stdlib server.
+# Deliberately not the GPU image: the platform preview build must stay
+# seconds, not the torch/CUDA install. No packages, no node, no CUDA.
+# The platform runs images as a non-root user and probes the health path
+# (health: / in platform.yaml) on the port below.
+FROM docker.io/library/python:3.12-slim
+
+COPY website/ /srv/www/
+
+EXPOSE 8080
+
+# The platform injects PORT and HOSTNAME; bind all interfaces explicitly so
+# the container port matches platform.yaml either way.
+CMD ["python3", "-m", "http.server", "8080", "--directory", "/srv/www", "--bind", "0.0.0.0"]
