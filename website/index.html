@@ -4,19 +4,250 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ComfyStream — ComfyUI on Livepeer</title>
 <style>
-*{box-sizing:border-box}body{margin:auto;max-width:1160px;padding:0 5%;font:17px/1.55 system-ui;background:#101718;color:#f2f6ef}
-nav,section,header{border-bottom:1px solid #364342;padding:42px 0}nav,footer{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:22px 0}nav strong{margin-right:auto;font-size:21px}a{color:#a5f7bf;text-underline-offset:4px}a:hover{color:white}
-header,.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:32px;align-items:center}h1,h2,h3{line-height:1.08;letter-spacing:-.04em;margin:14px 0}h1{font-size:clamp(44px,6vw,78px)}h2{font-size:38px}h3{font-size:23px}p{color:#bdccca;max-width:72ch}small,label,code,button,select,pre{font:14px/1.55 monospace}small{color:#a5f7bf;letter-spacing:.08em}
-article,aside,pre{background:#192425;border:1px solid #344543;border-radius:14px;padding:22px;min-width:0}button,select{border:1px solid #608078;border-radius:8px;padding:10px;background:#192425;color:white;cursor:pointer}button:hover,button:focus{border-color:#a5f7bf}button:first-of-type{background:#aeffbf;color:#10251c}pre{overflow:auto}#gpu{height:14px;background:#354342;border-radius:8px;margin:18px 0}#load{background:#a5f7bf;height:100%;border-radius:8px;transition:width .35s}#cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:14px;align-items:stretch;margin-top:20px}article{display:flex;flex-direction:column}article p{flex:1}article a{margin-right:15px}#state{min-height:80px}section{scroll-margin-top:10px}footer{font-size:14px}
-@media(max-width:780px){header,.grid{grid-template-columns:1fr}nav{gap:12px;font-size:14px}nav strong{width:100%}}
+/* ── Design tokens ──────────────────────────────────────────────────────
+   Grounded in ui-ux-pro-max: Dark Mode (OLED) style for developer docs
+   (minimal, high contrast, visible focus, prefers-reduced-motion respected),
+   4/8px spacing rhythm, single accent on near-black surfaces.
+   Contrast (measured, WCAG 2.x): primary text #f2f6ef on #101718 ≈ 16.6:1;
+   secondary text #bdccca on #101718 ≈ 10.9:1; accent #a5f7bf on #101718
+   ≈ 14.4:1; small caps labels #8fb8a2 on #101718 ≈ 8.2:1; muted #94a8a4
+   on #101718 ≈ 7.3:1. All meet the ≥4.5:1 body / ≥3:1 large-text thresholds. */
+:root{
+  color-scheme:dark;
+  /* surface ramp */
+  --bg:#101718;             /* page background             */
+  --surface:#192425;        /* cards, asides, pre          */
+  --raised:#212f30;         /* raised surfaces, chips      */
+  --meter-track:#5d7571;    /* GPU simulator bar track     */
+  /* border ramp */
+  --border:#5d706e;         /* card borders                */
+  --border-strong:#608078;  /* interactive control borders */
+  --line:#364342;           /* section / nav divider rules */
+  /* text ramp */
+  --text:#f2f6ef;           /* primary    (~16.6:1 on --bg) */
+  --text-secondary:#bdccca; /* secondary  (~10.9:1 on --bg) */
+  --text-muted:#94a8a4;     /* muted      (~7.3:1 on --bg)  */
+  --text-label:#8fb8a2;     /* small caps labels (~8.2:1)   */
+  --text-on-accent:#10251c; /* text on the accent fill      */
+  /* accent family */
+  --accent:#a5f7bf;
+  --accent-strong:#aeffbf;
+  --accent-dim:rgba(165,247,191,.14);
+  /* semantic states (GPU simulator, demos) */
+  --ok:#8fe6a5;             /* resident / warm / success   */
+  --busy:#7dd0f0;           /* busy / loading              */
+  --warn:#f2c078;           /* evict demand / warning      */
+  --error:#f08f8f;          /* errors / conflicts          */
+  --info:#93b4f0;           /* reclaiming / mapping arrows */
+  --dot-cold:var(--busy);
+  --dot-warm:var(--ok);
+  --dot-busy:var(--warn);
+  --dot-evict:var(--error);
+  /* type scale — 1.25 modular from a 14px mono base */
+  --font-body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
+  --text-xs:.875rem;     /* 14px — small labels, code, controls */
+  --text-body:1.0625rem; /* 17px — body copy */
+  --text-h3:1.4375rem;   /* 23px */
+  --text-h2:1.75rem;     /* 28px */
+  --text-h1:clamp(2.75rem,6vw,4.875rem); /* 44→78px */
+  --leading-tight:1.08;
+  --leading-body:1.55;
+  --tracking-display:-.04em;
+  --tracking-label:.08em;
+  /* spacing rhythm — 4/8px scale */
+  --space-1:4px;--space-2:8px;--space-3:16px;--space-4:24px;--space-5:32px;--space-6:48px;
+  /* layout */
+  --radius:14px;--radius-sm:8px;--container:1160px;--measure:72ch;
+  /* motion */
+  --ease:cubic-bezier(.16,1,.3,1);--dur:.25s;
+}
+*{box-sizing:border-box}
+body{margin:auto;max-width:var(--container);padding:0 5%;font:var(--text-body)/var(--leading-body) var(--font-body);background:var(--bg);color:var(--text)}
+nav,section,header{border-bottom:1px solid var(--line);padding:var(--space-6) 0}
+nav,footer{display:flex;align-items:center;gap:var(--space-5);flex-wrap:wrap;padding:var(--space-5) 0}
+nav strong{margin-right:auto;font-size:1.3125rem}
+a{color:var(--accent);text-underline-offset:4px}
+a:hover{color:var(--text)}
+a:focus-visible,button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+html{scroll-behavior:smooth}
+.skip{position:absolute;left:var(--space-2);top:-56px;z-index:10;background:var(--accent-strong);color:var(--text-on-accent);padding:var(--space-2) 14px;border-radius:var(--radius-sm);text-decoration:none;transition:top .2s}
+.skip:focus{top:var(--space-2)}
+h1,h2,h3{line-height:var(--leading-tight);letter-spacing:var(--tracking-display);margin:var(--space-4) 0}
+h1{font-size:var(--text-h1)}
+h2{font-size:var(--text-h2)}
+h3{font-size:var(--text-h3)}
+p{color:var(--text-secondary);max-width:var(--measure)}
+small,label,code,button,select,pre{font:var(--text-xs)/var(--leading-body) var(--font-mono)}
+small{color:var(--text-label);letter-spacing:var(--tracking-label)}
+
+/* ── Surfaces & controls ── */
+article,aside,pre{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-5);min-width:0}
+button,select{border:1px solid var(--border-strong);border-radius:var(--radius-sm);padding:10px var(--space-3);background:var(--surface);color:var(--text);cursor:pointer;transition:border-color var(--dur) var(--ease),background var(--dur) var(--ease)}
+button:hover,button:focus,select:focus{border-color:var(--accent)}
+button:first-of-type{background:var(--accent-strong);color:var(--text-on-accent)}
+pre{overflow:auto}
+
+/* ── Layout patterns ──
+   .grid: card grid — auto-fit columns ≥285px, one column at ≤780px,
+   filling the 1160px container at 1440px.
+   .diagram: full-width container for hub-spoke SVGs, capacity timelines
+   and mapping arrows; children stay ≥285px wide, scrolls horizontally
+   only when a diagram genuinely needs more than the container. */
+header,.grid{display:grid;grid-template-columns:1.2fr 1fr;gap:var(--space-5);align-items:center}
+#cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:var(--space-3);align-items:stretch;margin-top:var(--space-4)}
+.diagram{display:block;width:100%;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--space-5);min-width:0;overflow-x:auto}
+article{display:flex;flex-direction:column;gap:var(--space-2)}
+article p{flex:1}
+article a{margin-right:var(--space-4)}
+
+/* ── Hero GPU simulator ── */
+#gpu{height:14px;background:var(--meter-track);border-radius:var(--radius-sm);margin:var(--space-4) 0;overflow:hidden}
+#load{background:var(--accent);height:100%;border-radius:var(--radius-sm);transition:width .35s var(--ease),background var(--dur) var(--ease)}
+/* state text: text ramp + a status dot per state (color is never the only cue) */
+.state-line{display:flex;align-items:baseline;gap:var(--space-2);margin:0 0 var(--space-3);max-width:var(--measure);min-height:80px}
+.state-dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--dot-cold);align-self:center}
+.state-line[data-state="cold"] .state-dot{background:var(--dot-cold)}
+.state-line[data-state="warm"] .state-dot{background:var(--dot-warm)}
+.state-line[data-state="busy"] .state-dot{background:var(--dot-busy)}
+.state-line[data-state="evict"] .state-dot{background:var(--dot-evict)}
+#state{margin:0;color:var(--text-secondary)}
+
+/* ── Showcase token classes (containers may arrive from a parallel track) ──
+   hub-spoke chips, kind badges, VRAM meters, residency timeline,
+   pipeline steps, mapping arrows, schema digests. */
+.chip{display:inline-flex;align-items:center;gap:var(--space-1);padding:2px var(--space-2);border:1px solid var(--border);border-radius:999px;font:var(--text-xs)/1.4 var(--font-mono);letter-spacing:.04em;color:var(--text-secondary);background:var(--raised);white-space:nowrap}
+.chip-hub{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
+.chip-spoke{border-color:var(--border-strong)}
+.chip-conflict{border-color:var(--error);color:var(--error)}
+.chip-info{border-color:var(--info);color:var(--info)}
+.badge-realtime{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
+.badge-capability{border-color:var(--info);color:var(--info);background:rgba(147,180,240,.12)}
+.meter{height:14px;background:var(--raised);border-radius:var(--radius-sm);overflow:hidden}
+.meter-fill{height:100%;background:linear-gradient(90deg,rgba(165,247,191,.55),var(--accent));border-radius:var(--radius-sm)}
+.tl-resident{background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent)}
+.tl-warm{background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent)}
+.tl-evicted{background:var(--raised);border:1px solid var(--border);color:var(--text-muted)}
+.tl-reclaiming{background:rgba(147,180,240,.12);border:1px solid var(--info);color:var(--info)}
+.bar-cold-warm{background:linear-gradient(90deg,var(--busy),var(--accent))}
+.step-chip{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 var(--space-1);border-radius:50%;background:var(--accent-dim);border:1px solid var(--accent);color:var(--accent);font:var(--text-xs)/1 var(--font-mono)}
+.artifact-link{font-family:var(--font-mono);font-size:var(--text-xs)}
+.arrow-map{color:var(--info)}
+.digest{font:var(--text-xs)/1.4 var(--font-mono);color:var(--text-muted);background:var(--raised);border:1px solid var(--border);border-radius:var(--radius-sm);padding:2px var(--space-2)}
+.digest-match{border-color:var(--accent);color:var(--accent)}
+.control-path{font:var(--text-xs)/1.4 var(--font-mono);color:var(--info)}
+
+/* ── Showcase demos ─────────────────────────────────────────────────────
+   Hub-spoke SVG (interactive), capability grid, capacity timeline,
+   build walkthrough steps, OpenAI request mapping, control-path rows.
+   All colors come from the token set above; the showcase classes
+   (.chip*, .badge*, .tl-*, .meter, .step-chip, .digest*, .control-path,
+   .arrow-map, .bar-cold-warm) are defined in the block above. */
+
+/* Hub-spoke SVG: hub node centered, seven spokes on a ring. Each spoke is
+   a focusable group (tabindex, role) so hover/focus works without JS. */
+#hub-svg{display:block;width:100%;max-width:920px;margin:var(--space-2) auto 0}
+.spoke-node{cursor:pointer;outline:none}
+.spoke-node .spoke-circle{fill:var(--raised);stroke:var(--border-strong);stroke-width:1.5;transition:stroke var(--dur) var(--ease),fill var(--dur) var(--ease)}
+.spoke-node:hover .spoke-circle,.spoke-node:focus-visible .spoke-circle{stroke:var(--accent);fill:var(--accent-dim)}
+.spoke-node:focus-visible .spoke-circle{stroke-width:2.5}
+.spoke-label{fill:var(--text);font:.8125rem/1 var(--font-mono);text-anchor:middle}
+.spoke-env{fill:var(--text-muted);font:.75rem/1 var(--font-mono);text-anchor:middle}
+.spoke-line{stroke:var(--border-strong);stroke-width:1.5;fill:none}
+.hub-core{fill:var(--accent-dim);stroke:var(--accent);stroke-width:2}
+.hub-label{fill:var(--accent);font:var(--text-xs)/1.3 var(--font-mono);text-anchor:middle}
+.hub-sub{fill:var(--text-secondary);font:.75rem/1.3 var(--font-mono);text-anchor:middle}
+.spoke-detail{fill:var(--text-secondary);font:.75rem/1.35 var(--font-mono)}
+/* Conflict callouts: error border, surface fill so the error text reads. */
+.conflict-chip rect{fill:var(--surface);stroke:var(--error);stroke-width:1}
+.conflict-chip{opacity:0;transition:opacity var(--dur) var(--ease)}
+.spoke-node:hover .conflict-chip,.spoke-node:focus-visible .conflict-chip,.spoke-node.active .conflict-chip{opacity:1}
+.conflict-chip text{fill:var(--error);font:.75rem/1 var(--font-mono);text-anchor:middle}
+
+/* Capability grid: one card per pipelines/index.yaml entry. */
+#cap-cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,285px),1fr));gap:var(--space-3);align-items:stretch;margin-top:var(--space-4)}
+.cap-head{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.cap-id{font:var(--text-xs)/1.4 var(--font-mono);color:var(--text-label);letter-spacing:var(--tracking-label)}
+.vram-row{display:flex;align-items:center;gap:var(--space-2)}
+.vram-row .meter{flex:1}
+.vram-row small{flex:none}
+
+/* Capacity timeline: one row per capacity source, blocks are residency
+   states. Clicking a block reveals the rule that placed it. */
+.tl-row{display:flex;align-items:center;gap:var(--space-2);margin:var(--space-2) 0;flex-wrap:wrap}
+.tl-row>small{flex:none;width:110px}
+.tl-block{padding:var(--space-1) var(--space-3);border-radius:var(--radius-sm);font:var(--text-xs)/1.6 var(--font-mono);cursor:pointer;background:var(--raised)}
+.tl-block:hover{border-color:var(--accent)}
+.tl-legend{display:flex;gap:var(--space-3);flex-wrap:wrap;margin-top:var(--space-3)}
+.tl-legend span{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--text-xs)/1.4 var(--font-mono);color:var(--text-muted)}
+.tl-legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+#tl-rule{margin-top:var(--space-3);padding:var(--space-3);background:var(--raised);border:1px solid var(--border-strong);border-radius:var(--radius-sm);min-height:3.2em}
+#tl-rule p{margin:0;font:var(--text-xs)/1.55 var(--font-mono);color:var(--text-secondary)}
+#tl-rule strong{color:var(--text);font-weight:600}
+
+/* Build walkthrough: ordered steps with .step-chip numbers and artifact
+   links. The chip is a real element (not a counter) so the token class is
+   the single source of the step styling. */
+#packs ol{list-style:none;margin:var(--space-4) 0 0;padding:0}
+#packs ol li{position:relative;padding:0 0 var(--space-4) var(--space-6)}
+#packs ol li .step-chip{position:absolute;left:0;top:2px}
+#packs ol li h3{margin:0 0 var(--space-1);font:var(--text-body)/1.3 var(--font-body);color:var(--text)}
+#packs ol li p{margin:0 0 var(--space-1)}
+
+/* OpenAI mapping: request shapes on the left, the runner that answers on
+   the right, .arrow-map between them. Stacks to one column ≤780px. */
+#openai-map{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-4) var(--space-5);margin-top:var(--space-4);align-items:start}
+.map-cell{min-width:0}
+.map-cell pre{margin:0}
+.map-cell code{overflow-wrap:anywhere}
+.map-cell>small{display:block;margin-bottom:var(--space-1)}
+.map-arrow{display:flex;align-items:center;gap:var(--space-2);font:var(--text-xs)/1.4 var(--font-mono);color:var(--info)}
+.map-arrow::before,.map-arrow::after{content:"";flex:1;border-top:1px dashed var(--info)}
+.map-note{grid-column:1/-1;margin:0;font:var(--text-xs)/1.55 var(--font-mono);color:var(--text-muted)}
+
+/* Control-path rows in the API section: one row per app. */
+.ctl-row{display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap;padding:var(--space-2) 0;border-bottom:1px solid var(--line)}
+.ctl-row:last-child{border-bottom:0}
+.ctl-row small{flex:none;width:110px}
+.ctl-row .control-path{flex:1;min-width:200px}
+
+/* Cold-vs-warm hero timeline: a track with the .bar-cold-warm fill, plus a
+   two-swatch legend. The bar mirrors the hero data-state via JS. */
+#cw-timeline{margin:var(--space-3) 0 0}
+.cw-track{height:14px;background:var(--meter-track);border-radius:var(--radius-sm);overflow:hidden}
+#cw-bar{height:100%;width:0;border-radius:var(--radius-sm);transition:width .35s var(--ease)}
+.cw-legend{display:flex;gap:var(--space-3);flex-wrap:wrap;margin-top:var(--space-2)}
+.cw-legend span{display:inline-flex;align-items:center;gap:var(--space-1);font:var(--text-xs)/1.4 var(--font-mono);color:var(--text-muted)}
+.cw-legend i{width:12px;height:12px;border-radius:3px;display:inline-block;flex:none}
+.cw-cold{background:var(--busy)}
+.cw-warm{background:var(--accent)}
+
+section{scroll-margin-top:10px}
+footer{font-size:var(--text-xs);color:var(--text-muted)}
+
+@media(max-width:780px){
+  header,.grid{grid-template-columns:1fr}
+  nav{gap:var(--space-3);font-size:var(--text-xs)}
+  nav strong{width:100%}
+  article,aside,pre{padding:var(--space-4)}
+  .diagram{padding:var(--space-4)}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important}
+  html{scroll-behavior:auto}
+  /* cold→warm demo falls back to an instant state swap */
+  #load{transition:none}
+}
 </style>
-<nav><strong>◈ ComfyStream</strong><a href="#flows">Workflows</a><a href="#packs">Node packs</a><a href="#api">API reference</a></nav>
+<a class="skip" href="#flows">Skip to content</a>
+<nav aria-label="Sections"><strong>◈ ComfyStream</strong><a href="#flows">Workflows</a><a href="#packs">Node packs</a><a href="#streampacks">Stream packs</a><a href="#capabilities">Capabilities</a><a href="#gpu-reuse">GPU reuse</a><a href="#release">Build &amp; release</a><a href="#deploy">Deployment</a><a href="#openai">OpenAI</a><a href="#api">API reference</a></nav>
+<main>
 <header><div><small>LIVEPEER / DEVELOPER PREVIEW</small>
 <h1>Run ComfyUI on Livepeer GPUs.</h1>
 <p>Choose a workflow, inspect its GPU requirements and package it for a Livepeer node. Start with a local graph while network access rolls out.</p>
 <a href="#flows">Explore five pipelines ↓</a></div>
 <aside><small>GPU SIMULATOR · ONE SLOT</small><h3 id="model">Idle GPU</h3><div id="gpu"><div id="load" style="width:0"></div></div>
-<p role="status" id="state">Start a session to load a model. End it to leave the worker warm, then try another pipeline.</p>
+<p class="state-line" id="state-line" data-state="cold"><span class="state-dot" aria-hidden="true"></span><span role="status" id="state">Start a session to load a model. End it to leave the worker warm, then try another pipeline.</span></p>
 <button onclick="start('SD Turbo')">SD Turbo</button> <button onclick="start('FLUX')">FLUX</button> <button onclick="finish()">End session</button>
 <p>Illustration only. The bar shows slot occupancy. Active sessions block eviction. Idle workers can unload on timeout or when another pipeline needs capacity.</p>
 <a id="policy">Read the runner configuration ↗</a></aside></header>
@@ -27,7 +258,118 @@ article,aside,pre{background:#192425;border:1px solid #344543;border-radius:14px
 <section id="packs"><small>02 / NODE PACKS</small><h2>Package your own pipeline</h2>
 <p>Keep reusable processing nodes in <a href="https://github.com/livepeer/ComfyUI-Stream-Pack/tree/6a305c4d86aa0176e4818b6534c12f1b8f11006e/stream_pack">ComfyUI Stream Pack</a>. Start with the <a id="ffmpeg">FFmpeg graphs</a> for batch and live examples. Pin the node pack commit in your manifest, bind graph inputs to named parameters and record model assets and memory requirements.</p>
 <a id="contract">Pipeline manifest schema ↗</a></section>
-<section id="api"><small>03 / RUNNER CONTRACTS</small><h2>Inspect an OpenAPI document</h2>
+<section id="streampacks"><small>03 / STREAM PACKS</small><h2>One hub, seven packs</h2>
+<p>ComfyUI imports every custom node into one process, so conflicting dependencies force separate interpreters, not separate folders. The <a href="https://github.com/livepeer/ComfyUI-Stream-Pack/tree/6a305c4d86aa0176e4818b6534c12f1b8f11006e/stream_pack">hub</a> carries the shared core — tensor I/O, manifest schema, pipeline index, capability catalog — and each spoke runs under its own <code>env_group</code> interpreter (<code>$COMFYSTREAM_ENV_ROOT/&lt;group&gt;/bin/python</code>).</p>
+<div class="diagram" id="hub-diagram" aria-label="Hub-and-spoke pack diagram"></div>
+<div class="grid" id="conflicts"></div>
+<div class="grid" id="pack-cards" style="margin-top:var(--space-4)"></div>
+<p><a href="https://github.com/eliteprox/comfystream/blob/b372d09b51d3ee19cac45a021eac40464fe0dcfc/docs/stream-pack-inventory.md">Read the pack inventory ↗</a></p></section>
+<section id="capabilities"><small>04 / CAPABILITIES</small><h2>One runner, many capabilities</h2>
+<p>The index is the menu: every entry in <code>pipelines/index.yaml</code> becomes one card below, with its minimum VRAM against the 24 GiB planning ceiling. Live sessions accept parameters and presets, not arbitrary graph uploads. Batch capabilities (text-to-image, image-edit, transcription, music, image-to-3d) are served by the catalog runner; live voice by the voice agent.</p>
+<div class="grid" id="cap-cards"></div></section>
+<section id="gpu-reuse"><small>05 / GPU REUSE</small><h2>One physical GPU, a rotating cast of models</h2>
+<p>One GPU, one residency slot: a worker keeps its weights while idle, and is evicted when the model changes or another container sharing the capacity file requests the GPU. Click a block to read the rule that placed it there.</p>
+<div class="diagram" id="capacity-diagram" aria-label="GPU capacity timeline">
+<div class="tl-row"><small>GPU 0 · one slot</small><div id="tl-blocks" style="display:flex;gap:var(--space-2);flex-wrap:wrap"></div></div>
+<div class="tl-legend" aria-hidden="true">
+<span><i class="tl-resident"></i>resident</span>
+<span><i class="tl-evicted"></i>evicted</span>
+<span><i class="tl-warm"></i>warm</span>
+<span><i class="tl-reclaiming"></i>reclaiming</span>
+</div>
+<div id="tl-rule" role="status"><p>Select a block to read the residency rule that placed it.</p></div>
+</div></section>
+<section id="release"><small>06 / BUILD &amp; RELEASE</small><h2>Eight releases, pinned bytes</h2>
+<p>Release tasks run in order, each with its own acceptance evidence. Every asset is pinned by revision: the site, the bundles and the schema documents all resolve against the one commit below.</p>
+<div class="grid" id="releases"></div>
+<h3>Pin everything to one revision</h3>
+<p>The site pins the runtime at <code id="pinned"></code>. Release tasks build from that commit; each build record names the source, base and image it produced.</p>
+<div class="grid">
+<article><small>BUNDLES</small><h3>workflow bundles</h3><p><code>scripts/build_workflow_bundles.py</code> packages each manifest from <code>pipelines/index.yaml</code> into the ZIPs you download above — the API graph plus its manifest, unchanged.</p></article>
+<article><small>DOCUMENTS</small><h3>OpenAPI documents</h3><p><code>scripts/write_schemas.py</code> rewrites <code>website/schemas/</code> and <code>manifest.json</code> from the runner code, so the shipped bytes stay identical to what the runners serve. <code>scripts/release_manifest.py</code> records each document's control path and sha256.</p></article>
+<article><small>EVIDENCE</small><h3>browser check</h3><p><code>scripts/check_developer_hub.py</code> verifies this page at 390 and 1440 pixels: VRAM figures against <code>pipelines/index.yaml</code>, bundle contents, served schema digests, and no overflow.</p></article>
+</div>
+<p><a href="https://github.com/eliteprox/comfystream/blob/b372d09b51d3ee19cac45a021eac40464fe0dcfc/docs/developer-release.md">Read the release plan ↗</a></p></section>
+<section id="deploy"><small>07 / DEPLOYMENT</small><h2>Run your own node</h2>
+<p>Three operator guides cover deploying the runners. Each builds an image from one commit, keeps host settings and secrets outside version control, and ends with a check before going live.</p>
+<div class="grid">
+<article><small>CATALOG RUNNER</small><h3>Five batch apps</h3><p>One container serves text-to-image, image-edit, transcription, music and image-to-3d. Each app advertises its own OpenAPI document on the runner's own domain. Replacement keeps the old container for rollback.</p><p><a href="https://github.com/eliteprox/comfystream/blob/b372d09b51d3ee19cac45a021eac40464fe0dcfc/docs/deploy-catalog.md">Deploy the catalog runner ↗</a></p></article>
+<article><small>VOICE AGENT</small><h3>Live voice calls</h3><p>WebSocket and WebRTC voice through the orchestrator. Only the orchestrator may reach the runner port; a paid call must end its session on hang-up.</p><p><a href="https://github.com/eliteprox/comfystream/blob/b372d09b51d3ee19cac45a021eac40464fe0dcfc/docs/deploy-voice-agent.md">Deploy the voice agent ↗</a></p></article>
+<article><small>CAPABILITY PLATFORM</small><h3>How the runners fit together</h3><p>Capability App IDs, the single residency slot, shared capacity files, eviction demand between batch and live workers, and the runner-contract v1 metadata protocol.</p><p><a href="https://github.com/eliteprox/comfystream/blob/b372d09b51d3ee19cac45a021eac40464fe0dcfc/docs/capability-platform.md">Read the platform notes ↗</a></p></article>
+</div></section>
+<section id="openai"><small>08 / OPENAI FORMAT</small><h2>You already know this API</h2>
+<p>Point it at a runner. Each request shape on the left is answered by the runner app on the right — the exact paths the runners serve, verified against the shipped OpenAPI documents. No chat completions here: the runners serve images, edits, audio, music and 3D, not chat.</p>
+<div id="openai-map">
+<div class="map-cell"><small>OpenAI-shaped request</small>
+<pre>POST /v1/images/generations
+Content-Type: application/json
+
+{"model": "black-forest-labs/FLUX.2-klein-4B",
+ "prompt": "a neon cyberpunk portrait",
+ "size": "1024x1024"}</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>flux-image · text-to-image</h4>
+<p>FLUX.2 Klein 4B. JSON body; <code>model</code> is the registered model name. Response is OpenAI base64 shape (<code>b64_json</code>).</p></div>
+</div>
+<div class="map-cell"><small>OpenAI-shaped request</small>
+<pre>POST /v1/images/edits
+Content-Type: multipart/form-data
+
+image=@portrait.png
+model=ZhengPeng7/BiRefNet</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>birefnet · image-edit</h4>
+<p>BiRefNet background removal. Multipart <code>file</code> upload or inline data URL; paths and remote URLs are refused.</p></div>
+</div>
+<div class="map-cell"><small>OpenAI-shaped request</small>
+<pre>POST /v1/audio/transcriptions
+Content-Type: multipart/form-data
+
+file=@call.wav
+model=openai/whisper-large-v3-turbo</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>whisper · transcription</h4>
+<p>Whisper large-v3 turbo. Multipart <code>file</code> upload or inline base64 data URL; JSON <code>response_format</code>.</p></div>
+</div>
+<div class="map-cell"><small>OpenAI-shaped request</small>
+<pre>POST /v1/music/generations
+Content-Type: application/json
+
+{"model": "ACE-Step/Ace-Step1.5",
+ "prompt": "upbeat synthwave",
+ "seconds": 30}</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>ace-music · music</h4>
+<p>ACE-Step 1.5. JSON body with <code>prompt</code>, optional <code>lyrics</code> and <code>seconds</code> (1–120).</p></div>
+</div>
+<div class="map-cell"><small>OpenAI-shaped request</small>
+<pre>POST /v1/meshes/generations
+Content-Type: application/json
+
+{"model": "stabilityai/TripoSR",
+ "image": "data:image/png;base64,..."}</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>triposr · image-to-3d</h4>
+<p>TripoSR. JSON body; <code>image</code> is an inline data URL. Typed base64 mesh output.</p></div>
+</div>
+<div class="map-cell"><small>OpenAI Realtime request</small>
+<pre>POST /realtime/client_secrets
+Content-Type: application/json
+
+{"session": {...}}</pre>
+</div>
+<div class="map-cell"><div class="map-arrow arrow-map">→ answered by</div>
+<div class="map-runner"><h4>voice-agent · live/voice-agent</h4>
+<p>OpenAI Realtime over WebRTC or WebSocket. <code>POST /realtime</code> (SDP), <code>GET /realtime</code> (WebSocket upgrade), <code>DELETE /realtime/{session_id}</code> to hang up.</p></div>
+</div>
+<p class="map-note">Each envelope endpoint states its <code>path</code> and <code>method</code>; any other path answers an OpenAI-style 404 naming the served route. The orchestrator appends the caller's OpenAI-convention path to <code>/catalog/{capability}</code>.</p>
+</div></section>
+<section id="api"><small>09 / RUNNER CONTRACTS</small><h2>The contract travels with the runner</h2>
 <p>These paths belong to individual runners. A published schema describes the request format. Check gateway support separately before sending a request.</p>
 <label>Application <select id="app"></select></label>
 <pre id="paths"></pre><a id="schema" download>Download OpenAPI JSON</a> · <a href="schemas/manifest.json">Model manifest</a>
@@ -42,8 +384,9 @@ curl -fsS "$GATEWAY/v1/chat/completions" \
   -H "Authorization: Bearer $INFERENCE_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"REPLACE_WITH_CHAT_MODEL","messages":[{"role":"user","content":"Hello"}]}'</pre>
-<p>ComfyPeer-style remote workflow selection is planned. It depends on gateway routing and trusted discovery of each runner’s <code>openapi_url</code>. This preview sends no inference requests.</p></section>
+<p>ComfyPeer-style remote workflow selection is planned. It depends on gateway routing and trusted discovery of each runner’s <code>openapi_url</code>. This preview sends no inference requests.</p></section></main>
 <footer>ComfyStream.org · Preview b372d09 <a href="https://github.com/eliteprox/comfystream">GitHub ↗</a></footer>
 <script src="routes.js"></script>
 <script src="hub.js"></script>
+<script src="ecosystem.js"></script>
 </html>

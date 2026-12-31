@@ -7,14 +7,19 @@ get("contract").href = tree + "contracts/pipeline-manifest.schema.json";
 get("ffmpeg").href = tree + "workflows/comfystream/ffmpeg";
 
 let resident = null, active = false;
+// The hero state line carries a status dot per state; hub.js only sets the
+// data-state attribute, the dot colors live in the CSS tokens.
+function setState(state) { get("state-line").dataset.state = state; }
 function start(name) {
   if (active) {
+    setState("busy");
     get("state").textContent = "Busy. End the current session before requesting this slot.";
     return;
   }
   get("state").textContent = resident === name ? "Warm start. Reuse the loaded worker."
     : resident ? "Evict idle " + resident + " and cold-load " + name + "."
     : "Cold start. Load weights on the first request.";
+  setState(resident === name ? "warm" : resident ? "evict" : "cold");
   resident = name;
   active = true;
   get("model").textContent = name + " · streaming";
@@ -23,6 +28,7 @@ function start(name) {
 function finish() {
   if (!active) return;
   active = false;
+  setState("warm");
   get("model").textContent = resident + " · warm";
   get("state").textContent = "Session ended. Weights remain resident and the slot can be reclaimed.";
 }
