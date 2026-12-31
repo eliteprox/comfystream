@@ -1,9 +1,6 @@
-# How the Hickory platform builds and runs the ecosystem site (website/).
-# The site is plain HTML/JS, so the build is a slim static-server image:
-# no torch, no CUDA, no node. Previews run one replica; production would
-# start at two (the platform default).
-app_dir: website
-context: .
-dockerfile: docker/Dockerfile.website
+# The Hickory platform builds this repository's static developer-preview site
+# from website/. Previews run one replica; production is not published.
+context: website
+dockerfile: Dockerfile.site
 port: 8080
 health: /
