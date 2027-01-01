@@ -1,13 +1,16 @@
 --extra-index-url https://download.pytorch.org/whl/cu128
 --extra-index-url https://pypi.nvidia.com
 numpy<2.0.0
-torch==2.8.0+cu128
-torchvision==0.23.0+cu128
-torchaudio==2.8.0+cu128
+torch==2.10.0+cu128
+torchvision==0.25.0+cu128
+torchaudio==2.10.0+cu128
 tensorrt==10.12.0.36
 tensorrt-cu12==10.12.0.36
-nvidia-modelopt>=0.25.0
-xformers==0.0.32.post2
+# 0.49.0 is the first release supporting torch >=2.10 (the torch.onnx
+#._internal.jit_utils import removed in torch 2.10 breaks older modelopt,
+# which fails the ComfyUI_TensorRT custom node import).
+nvidia-modelopt>=0.49.0
+xformers==0.0.34
 onnx==1.18.0
 onnxruntime==1.23.2
 onnxruntime-gpu==1.23.2

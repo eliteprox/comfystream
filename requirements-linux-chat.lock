@@ -153,7 +153,9 @@ comfyui-workflow-templates-media-other==0.3.229
 comfyui-workflow-templates-media-video==0.3.101
     # via comfyui-workflow-templates
 configargparse==1.9.0
-    # via comfyui
+    # via
+    #   comfystream (pyproject.toml)
+    #   comfyui
 cryptography==50.0.2
     # via
     #   aiortc
@@ -161,6 +163,10 @@ cryptography==50.0.2
     #   google-auth
     #   pyjwt
     #   pyopenssl
+cuda-bindings==12.9.4
+    # via torch
+cuda-pathfinder==1.10.2
+    # via cuda-bindings
 cytoolz==1.2.0
     # via eth-utils
 decorator==5.3.1
@@ -477,7 +483,7 @@ nvidia-cusparselt-cu12==0.7.1
     # via torch
 nvidia-ml-py==13.615.71
     # via comfystream (pyproject.toml)
-nvidia-nccl-cu12==2.27.3
+nvidia-nccl-cu12==2.27.5
     # via torch
 nvidia-nvjitlink-cu12==12.8.93
     # via
@@ -485,6 +491,8 @@ nvidia-nvjitlink-cu12==12.8.93
     #   nvidia-cusolver-cu12
     #   nvidia-cusparse-cu12
     #   torch
+nvidia-nvshmem-cu12==3.4.5
+    # via torch
 nvidia-nvtx-cu12==12.8.90
     # via torch
 open-clip-torch==3.3.0
@@ -805,7 +813,6 @@ setuptools==80.10.2
     #   comfystream (pyproject.toml)
     #   comfyui
     #   torch
-    #   triton
 shellingham==1.5.4
     # via typer
 simpleeval==1.0.8
@@ -837,7 +844,7 @@ sqlalchemy==2.0.55
     # via
     #   alembic
     #   comfyui
-stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c
+stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@cea61c3369d67ac9f31edd77832357e936608868
     # via comfystream (pyproject.toml)
 sympy==1.14.0
     # via torch
@@ -861,7 +868,7 @@ toml==0.10.2
     #   comfyui-manager
 toolz==1.2.0
     # via cytoolz
-torch==2.8.0
+torch==2.10.0
     # via
     #   -c constraints-linux.in
     #   accelerate
@@ -884,7 +891,7 @@ torchinfo==1.8.0
     # via comfyui
 torchsde==0.2.6
     # via comfyui
-torchvision==0.23.0
+torchvision==0.25.0
     # via
     #   -c constraints-linux.in
     #   clean-fid
@@ -912,7 +919,7 @@ transformers==5.22.1
     #   stream-pack
 trimesh==5.2.0
     # via comfyui
-triton==3.4.0
+triton==3.6.0
     # via torch
 truststore==0.10.5
     # via

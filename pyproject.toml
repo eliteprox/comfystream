@@ -11,7 +11,7 @@ dependencies = [
     "configargparse<1.10",
     "asyncio",
     "setuptools>=70,<85",
-    "stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c",
+    "stream-pack @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@cea61c3369d67ac9f31edd77832357e936608868",
     "comfyui @ git+https://github.com/eliteprox/forks-pip-and-uv-installable-ComfyUI.git@a178b53bde7782b46a41eb12bfbee1bfc2feb4a2",
     "aiortc",
     "aiohttp",
@@ -24,8 +24,8 @@ dependencies = [
 
 [project.optional-dependencies]
 capabilities = ["jsonschema>=4.23,<5"]
-media = ["stream-pack[media,language] @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c"]
-chat = ["stream-pack[chat] @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@591e68413e9f312d84349357ac0d71ca5c35fe8c"]
+media = ["stream-pack[media,language] @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@cea61c3369d67ac9f31edd77832357e936608868"]
+chat = ["stream-pack[chat] @ git+https://github.com/eliteprox/ComfyUI-Stream-Pack.git@cea61c3369d67ac9f31edd77832357e936608868"]
 ffmpeg = ["livepeer-swarm-publish @ git+https://github.com/eliteprox/runner-app-examples.git@af13cd58a4d6e6fd6360ec898df0ae252284b6e5#subdirectory=packages/swarm-publish"]
 dev = ["pytest", "pytest-cov", "pytest-asyncio", "ruff", "openapi-spec-validator>=0.9,<1", "openai[realtime]>=3.52,<4"]
 server = [
