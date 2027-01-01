@@ -2,8 +2,8 @@ nodes:
   # Minimal node configuration for faster builds
   comfyui-tensorrt:
     name: "ComfyUI TensorRT"
-    url: "https://github.com/yondonfu/ComfyUI_TensorRT.git"
-    branch: "quantization_with_controlnet_fixes"
+    url: "https://github.com/eliteprox/ComfyUI_TensorRT.git"
+    branch: "quantization_with_controlnet_fixes_fixreq"
     type: "tensorrt"
     dependencies:
       - "tensorrt==10.12.0.36"
