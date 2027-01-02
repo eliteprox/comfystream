@@ -48,7 +48,12 @@ def document(
 def openapi_link(url: str) -> dict[str, str]:
     """``register_runner``'s option that advertises a published document, or nothing for no URL.
 
-    An SDK older than the option refuses it by name, so a runner with no URL works with any SDK.
+    The registered ``openapi_url`` is the single source of truth: discovery reports it, and
+    clients read the document's fetch location from this field rather than reconstructing
+    it. The check below is a basic sanity check (public https, no embedded credentials) so
+    a mistyped address cannot become the registered one; it is not a validator of URL
+    shape beyond that. An SDK older than the option refuses it by name, so a runner with
+    no URL works with any SDK.
     """
     if not url:
         return {}

@@ -325,8 +325,15 @@ def test_http_answers_match_their_schemas():
 
             await _checked(await client.get("/healthz"), "/healthz", "get")
             served = await client.get("/openapi.json")
-            assert served.status == 200 and await served.json() == DOCUMENT
-            assert "turn-password" not in await served.text()
+            assert served.status == 200
+            # The control-plane route serves the document's canonical bytes, which is
+            # exactly what the site ships.
+            from comfystream.openapi.canonical import document_bytes
+
+            body = await served.read()
+            assert body == document_bytes(DOCUMENT)
+            assert json.loads(body) == DOCUMENT
+            assert "turn-password" not in body.decode()
 
     asyncio.run(run())
 

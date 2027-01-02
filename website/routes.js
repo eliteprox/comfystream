@@ -3,7 +3,7 @@ const routes = {
     "POST /v1/music/generations"
   ],
   "birefnet": [
-    "POST /v1/image-transformations"
+    "POST /v1/images/edits"
   ],
   "flux-image": [
     "POST /v1/images/generations"

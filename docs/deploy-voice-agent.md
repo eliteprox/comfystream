@@ -9,12 +9,13 @@ Build the image and its OpenAPI document from one commit. Keep host settings and
 | A host's secrets | A file on that host, mode `0600`, outside the checkout: `LIVEPEER_ORCH_SECRET`, and `VOICE_LLM_API_KEY` if the chat server asks for a key |
 | Image | `comfystream-voice-runner:<commit>`, built on the host |
 
-## 1. Publish the document
+## 1. The document
 
-Push the commit, then [publish its documents](voice-agent.md#advertise-the-openapi-document)
-unless that folder exists already. Wait until
-`https://openapi.edge.eliteencoder.net/runners/comfystream/$REV/voice-agent.openapi.json`
-downloads without signing in.
+The runner serves its own OpenAPI document, on its own domain, at the control-plane route
+`GET /openapi.json` — a free GET that is never a metered inference call. No separate host
+publishes documents. The exact bytes are in `website/schemas/voice-agent.openapi.json`; see
+[what a runner advertises](voice-agent.md#advertise-the-openapi-document) for the address
+clients reach.
 
 ## 2. Build the image
 
@@ -69,7 +70,8 @@ When moving the agent to another host, stop the old one first, so discovery neve
 
 1. `GET /healthz` and `GET /status` answer on the runner's port.
 2. The orchestrator's `/discovery` lists `live/voice-agent` with the intended price and
-   capacity, and an `openapi_url` that ends in this commit's release.
+   capacity, and an `openapi_url` on the runner's own domain whose bytes match the sha256 in
+   `website/schemas/manifest.json`.
 3. A free call on the host, over WebSocket, gets a spoken reply.
 4. A paid call through the orchestrator gets a spoken reply, over WebSocket, and over WebRTC
    too if this host is meant to take it.
